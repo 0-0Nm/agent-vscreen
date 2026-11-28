@@ -10,7 +10,7 @@ object AgentGuide {
         "它在看不见的副屏上操作，不打扰用户正在用的主屏，也不需要 adb、无线调试或 root。先 `atvsx guide` 看简明用法（`atvsx help all` 是完整说明）。" +
         "常用：`atvsx launch <应用名>`、`atvsx act \"tap 搜索; type 耳机; key enter\"`、`atvsx act`（看一眼）、做完 `atvsx done`。" +
         "定位控件用 layout（不是旧 dump），保留 L-快照号与 number；发建议用 layout-propose，layout-wait 等回执，确认不执行点击。" +
-        "如果提示没有 atvsx 命令或令牌不对，请用户在 ATVSX App 的“接入 agent”里重新复制接入的话发给你。"
+        "如果端口或令牌改变、提示没有 atvsx 命令或令牌不对，请用户在 ATVSX App 的“接入 agent”里重新复制接入的话发给你。"
 
     /** The same note for agents that call HTTP / MCP instead of a shell. */
     fun memoryHttp(): String = "手机上装了 ATVSX（后台副屏）：要打开、查看或操作这台手机上的应用时，调用它的 HTTP 接口 " +
@@ -68,6 +68,7 @@ description: 在手机上后台打开、查看、操作任何应用（点、滑�
 ## 手机后台副屏（ATVSX）
 你可以用 `atvsx` 命令在看不见的副屏上操作手机里的应用，用户照常用主屏。用户要你打开/查看/操作某个应用时用它，不要去动主屏。
 - 没有 atvsx 命令时先执行：${ApiConfig.installLine()}
+- 端口与共存：首页「连接端口 → 修改端口」始终可用，可填1024–65535；两个共存版分别选不同端口，例如18766/18767。改端口会中断本版本现有连接，必须重新从该版本「接入 agent」复制CLI/MCP/HTTP配置，不猜服务、不复用另一个版本的令牌；服务关闭时只保存配置；内置Tailscale正在运行时先关闭ATVSX服务，改端口后再启动，避免节点重叠。冲突时可改端口，不必一直等另一个ATVSX退出。
 - 不需要 adb 或无线调试（它走自己的 Shizuku 通道）：不要去连 adb、配无线调试或改 adb 密钥。status 里 display_id 为空只是还没建屏，launch 会自动建。
 - `atvsx launch <应用名>` 打开；`atvsx act "<步骤>; <步骤>"` 做一段：tap x y | tap #N | tap 字 | press | swipe | drag | type 字 | key back | scroll down | wait <条件> | use 段名；每步可加 until <条件>（text:字 gone:字 change still color:x,y=#色 app:名）。
 - 每次返回四块：做了什么 / 这段时间发生了什么 / 现在（编号元素 + 截图路径）/ 注意。截图要你自己看，画面什么意思由你判断，手机只报事实。

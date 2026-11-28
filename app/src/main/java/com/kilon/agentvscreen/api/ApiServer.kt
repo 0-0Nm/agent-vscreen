@@ -59,17 +59,22 @@ class ApiServer(private val ctx: Context) {
     @Volatile private var retry: Thread? = null
     @Volatile var bindFailures = 0; private set
 
-    fun start(port: Int) {
+    private val listenerGeneration = ListenerGeneration()
+
+    @Synchronized fun start(port: Int) {
+        PortSettingsPolicy.requireValid(port)
         stop()
-        if (ApiConfig.tailnet) startTailnet(port)
-        if (!bindLocal(port)) retryBind(port)
+        val generation = listenerGeneration.current()
+        if (ApiConfig.tailnet) startTailnet(port, generation)
+        if (!bindLocal(port, generation)) retryBind(port, generation)
     }
 
     /**
      * Bind 127.0.0.1:[port]. SO_REUSEADDR must be set BEFORE bind (setting it on a bound socket does nothing), so a
      * restart never trips over connections of the previous run still in TIME_WAIT.
      */
-    private fun bindLocal(port: Int, owner: String? = null): Boolean {
+    @Synchronized private fun bindLocal(port: Int, generation: Long, owner: String? = null): Boolean {
+        if (!listenerGeneration.isCurrent(generation) || Thread.currentThread().isInterrupted) return true
         val ss = ServerSocket()
         try {
             ss.reuseAddress = true
@@ -92,17 +97,18 @@ class ApiServer(private val ctx: Context) {
     }
 
     /**
-     * The port is taken. Almost always by our own previous process that is still going away (after an update, a crash
-     * restart, or a kill while frozen): it lets go within seconds to a minute. So keep trying (1 s, 2 s, 4 s … 15 s),
-     * and say who holds it, so the user is never left with a dead server and no hint.
+     * Retry the chosen port (1 s, 2 s, 4 s … 15 s) without assuming the owner is a dying process.
+     * Coexisting apps may keep it forever; the native port editor is always available.
+     * A listener generation prevents a delayed old retry from binding after a port change.
      */
-    private fun retryBind(port: Int) {
+    private fun retryBind(port: Int, generation: Long) {
         retry = Thread({
             var wait = 1_000L
-            while (!Thread.currentThread().isInterrupted && server == null) {
+            while (!Thread.currentThread().isInterrupted && listenerGeneration.isCurrent(generation) && server == null) {
                 val who = portOwner(port)
+                if (!listenerGeneration.isCurrent(generation) || Thread.currentThread().isInterrupted) break
                 try { Thread.sleep(wait) } catch (_: InterruptedException) { break }
-                if (bindLocal(port, who)) break
+                if (bindLocal(port, generation, who)) break
                 wait = (wait * 2).coerceAtMost(15_000L)
             }
         }, "vscreen-http-rebind").apply { isDaemon = true }.also { it.start() }
@@ -120,16 +126,17 @@ class ApiServer(private val ctx: Context) {
             val txt = String(buf, 0, n, Charsets.UTF_8)
             if ("agent-vscreen" in txt) {
                 val pid = Regex("\"pid\":(\\d+)").find(txt)?.groupValues?.get(1)
-                "另一个 ATVSX 进程${pid?.let { "（pid $it）" } ?: ""}还占着它，旧进程退出后就会接上"
-            } else "别的程序在用这个端口：可以在“接入 agent”里换一个端口，再重新复制接入命令"
+                "另一个 ATVSX 服务${pid?.let { "（pid $it）" } ?: ""}占用此端口：可能是共存版或旧进程。若要同时运行，请在首页「连接端口」修改本版本端口"
+            } else "别的程序在用这个端口：请在首页「连接端口」修改本版本端口，再重新复制接入配置"
         }
     } catch (e: java.net.SocketTimeoutException) {
-        "占着它的进程没有响应，多半是被系统冻结、还没退出的旧 ATVSX 进程"
+        "占用端口的服务未及时响应；可等待重试，或在首页「连接端口」为本版本选择其他端口"
     } catch (e: Exception) {
         "端口刚刚被放开"
     }
 
-    fun stop() {
+    @Synchronized fun stop() {
+        listenerGeneration.invalidate()
         retry?.interrupt(); retry = null
         runCatching { server?.close() }; server = null
         tailWatch?.interrupt(); tailWatch = null
@@ -141,18 +148,21 @@ class ApiServer(private val ctx: Context) {
      * interfaces. Only devices in the user's own tailnet can reach it, over WireGuard. The address can appear or change
      * (Tailscale started later), so it is checked every 20 s.
      */
-    private fun startTailnet(port: Int) {
+    private fun startTailnet(port: Int, generation: Long) {
         tailWatch = Thread({
-            while (!Thread.currentThread().isInterrupted) {
+            while (!Thread.currentThread().isInterrupted && listenerGeneration.isCurrent(generation)) {
                 val want = tailnetAddress()
-                if (want?.hostAddress != tailAddress) {
-                    runCatching { tailServer?.close() }; tailServer = null; tailAddress = null
-                    if (want != null) runCatching {
-                        val ss = ServerSocket(port, 50, want).apply { reuseAddress = true }
-                        tailServer = ss; tailAddress = want.hostAddress
-                        AppLogger.info(TAG, "also listening on tailnet ${want.hostAddress}:$port")
-                        Thread({ acceptLoop(ss) }, "vscreen-http-tail").apply { isDaemon = true }.start()
-                    }.onFailure { AppLogger.warning(TAG, "tailnet bind: ${it.message}") }
+                synchronized(this@ApiServer) {
+                    if (!listenerGeneration.isCurrent(generation) || Thread.currentThread().isInterrupted) return@Thread
+                    if (want?.hostAddress != tailAddress) {
+                        runCatching { tailServer?.close() }; tailServer = null; tailAddress = null
+                        if (want != null) runCatching {
+                            val ss = ServerSocket(port, 50, want).apply { reuseAddress = true }
+                            tailServer = ss; tailAddress = want.hostAddress
+                            AppLogger.info(TAG, "also listening on tailnet ${want.hostAddress}:$port")
+                            Thread({ acceptLoop(ss) }, "vscreen-http-tail").apply { isDaemon = true }.start()
+                        }.onFailure { AppLogger.warning(TAG, "tailnet bind: ${it.message}") }
+                    }
                 }
                 try { Thread.sleep(20_000) } catch (_: InterruptedException) { break }
             }

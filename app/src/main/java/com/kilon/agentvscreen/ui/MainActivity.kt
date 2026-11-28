@@ -50,6 +50,8 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.Circle
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -101,6 +103,7 @@ import kotlinx.coroutines.withContext
 
 /** Home: is it running, is it set up, how an agent connects, the few settings, and diagnostics. */
 class MainActivity : ComponentActivity() {
+    private var portEditorOpen by mutableStateOf(false)
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
@@ -219,6 +222,8 @@ class MainActivity : ComponentActivity() {
 
             Connect()
 
+            PortSettings()
+
             // ── settings ──
             Block("设置") {
                 Toggle("悬浮窗", "有副屏时在所有应用上方显示", s.showPreview) { BackgroundOperation.setShowPreview(it); if (it) Overlay.refresh() }
@@ -275,14 +280,9 @@ class MainActivity : ComponentActivity() {
                         color = Color.White, fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    if (HostService.isAlive && HostService.server?.lastError != null)
-                        if (HostService.server?.lastError?.contains("别的程序") == true)
-                            TextButton(onClick = {
-                                val np = if (ApiConfig.port >= 65535) ApiConfig.DEFAULT_PORT + 1 else ApiConfig.port + 1
-                                ApiConfig.setPort(np); HostService.server?.start(np)
-                                Toast.makeText(this@MainActivity, "端口改成 $np：请在“接入 agent”里重新复制接入命令给 agent", Toast.LENGTH_LONG).show()
-                            }) { Text("换端口", color = Color.White) }
-                        else TextButton(onClick = { HostService.server?.start(ApiConfig.port) }) { Text("立即重试", color = Color.White) }
+                    if (HostService.isAlive && HostService.server?.lastError != null) {
+                        TextButton(onClick = { portEditorOpen = true }) { Text("修改端口", color = Color.White) }
+                    }
                 }
                 // The screen right now.
                 Row(
@@ -309,6 +309,58 @@ class MainActivity : ComponentActivity() {
                 ManualDisplayControls(activity = this@MainActivity, compact = true)
             }
         }
+    }
+
+    @Composable
+    private fun PortSettings() {
+        val scope = rememberCoroutineScope()
+        var configured by remember { mutableIntStateOf(ApiConfig.port) }
+        var input by remember { mutableStateOf(configured.toString()) }
+        var busy by remember { mutableStateOf(false) }
+        var feedback by remember { mutableStateOf<String?>(null) }
+        val port = com.kilon.agentvscreen.api.PortSettingsPolicy.parse(input)
+        Block("连接端口") {
+            Text("本机地址：127.0.0.1:$configured", fontWeight = FontWeight.Medium)
+            Text("两个共存版必须使用不同端口，例如 18766 和 18767。修改会中断本版本现有连接，之后请重新复制接入配置；不会更改另一个版本。",
+                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            OutlinedButton(onClick = { input = ApiConfig.port.toString(); portEditorOpen = true }, enabled = !busy) { Text("修改端口") }
+            feedback?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
+        if (portEditorOpen) AlertDialog(
+            onDismissRequest = { if (!busy) portEditorOpen = false },
+            title = { Text("修改 ATVSX 连接端口") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("填写 1024–65535。保存后仅重启本版本接口监听；服务关闭时只保存。内置 Tailscale 正在运行时，请先关闭 ATVSX 服务再改端口，再开启服务。旧 MCP / HTTP / 命令行地址需重新复制。")
+                    OutlinedTextField(value = input, onValueChange = { input = it }, enabled = !busy,
+                        singleLine = true, label = { Text("端口") }, isError = port == null,
+                        supportingText = { Text(if (port == null) "请输入 1024–65535 的整数" else "本机地址：127.0.0.1:$port") })
+                    feedback?.let { Text(it) }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !busy && port != null, onClick = {
+                    val requested = port ?: return@TextButton
+                    busy = true
+                    feedback = null
+                    scope.launch {
+                        try {
+                            // Runs on the lifecycle thread with no suspension between service check and restart.
+                            val message = HostService.applyPortChange(this@MainActivity, requested)
+                            configured = ApiConfig.port
+                            feedback = message
+                            portEditorOpen = false
+                        } catch (cancel: kotlinx.coroutines.CancellationException) {
+                            throw cancel
+                        } catch (_: Exception) {
+                            configured = ApiConfig.port
+                            feedback = "端口操作未完成，当前保存为 $configured。请检查首页监听状态；不要据此认为已连接成功。"
+                        } finally { busy = false }
+                    }
+                }) { Text(if (busy) "正在保存…" else "保存") }
+            },
+            dismissButton = { TextButton(enabled = !busy, onClick = { portEditorOpen = false }) { Text("取消") } },
+        )
     }
 
     @Composable

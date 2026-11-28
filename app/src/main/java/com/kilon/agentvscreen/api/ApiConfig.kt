@@ -52,7 +52,7 @@ object ApiConfig {
         get() = prefs.getString("tailnet_authkey", null)?.takeIf { it.isNotBlank() }
         set(v) { prefs.edit().putString("tailnet_authkey", v?.trim()).apply() }
 
-    fun setPort(p: Int) { prefs.edit().putInt("port", p.coerceIn(1024, 65535)).apply() }
+    fun setPort(p: Int) { prefs.edit().putInt("port", PortSettingsPolicy.requireValid(p)).apply() }
     fun resetToken() { prefs.edit().putString("token", newToken()).apply() }
 
     /** One line that installs the `vscreen` command in Termux / a proot or chroot Linux / adb shell and stores the token. */

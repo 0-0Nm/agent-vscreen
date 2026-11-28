@@ -80,6 +80,28 @@ class HostService : Service() {
         }
 
         fun stop(ctx: Context) { ctx.stopService(Intent(ctx, HostService::class.java)) }
+
+        /** Serialized with Android service lifecycle on main; never retain a server across an IO suspension. */
+        @Synchronized fun applyPortChange(ctx: Context, requested: Int): String {
+            check(android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) { "Port change must run on main" }
+            val policy = com.kilon.agentvscreen.api.PortSettingsPolicy
+            val action = policy.change(ApiConfig.port, requested, Prefs.serviceOn(ctx), isAlive, server != null,
+                ApiConfig.tailnetMode == Tailnet.Mode.BUILTIN)
+            when (action) {
+                com.kilon.agentvscreen.api.PortSettingsPolicy.Change.UNCHANGED -> return "端口未变化。若正在冲突，请选择其他端口。"
+                com.kilon.agentvscreen.api.PortSettingsPolicy.Change.STOP_BUILTIN_FIRST ->
+                    return "尚未修改：正在使用内置 Tailscale。请先在首页关闭 ATVSX 服务，再修改端口并重新启动服务，避免新旧内置节点重叠。"
+                else -> Unit
+            }
+            ApiConfig.setPort(requested)
+            if (action == com.kilon.agentvscreen.api.PortSettingsPolicy.Change.SAVE_ONLY)
+                return "已保存端口 $requested；下次启动服务生效。请重新复制本版本接入配置。"
+            val current = server ?: return "已保存端口 $requested；服务已停止，下次启动生效。"
+            current.start(requested)
+            return current.lastError?.let { "已保存端口 $requested，但本机监听未就绪：$it。可再选其他端口。" }
+                ?: "已改为 $requested，本机监听已启动。请重新复制本版本 CLI/MCP/HTTP 配置；跨设备连接需另行确认。"
+        }
+
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -200,6 +222,7 @@ class HostService : Service() {
     }
 
     override fun onDestroy() {
+        isAlive = false
         watch?.cancel()
         reviewWatch?.cancel()
         reviewScreenWatch?.cancel()
