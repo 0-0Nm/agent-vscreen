@@ -1,4 +1,4 @@
-name: ATVSX coexist debug build
+name: VTASA coexist debug build
 on:
   workflow_dispatch:
 permissions:
@@ -100,7 +100,7 @@ jobs:
           python3 - <<'PYTEST'
           import json
           s = json.load(open('atvsx-targeted-test-results/SUMMARY.json'))
-          assert s['reports_present'] and s['tests'] >= 104 and s['failures'] == 0 and s['errors'] == 0 and s['skipped'] == 0, s
+          assert s['reports_present'] and s['tests'] >= 115 and s['failures'] == 0 and s['errors'] == 0 and s['skipped'] == 0, s
           PYTEST
       - name: Build Android arm64 Tailscale helper
         run: sh tsbridge/build.sh
@@ -154,10 +154,10 @@ jobs:
           mkdir -p atvsx-artifacts
           cp "$APK" atvsx-artifacts/ATVSX-debug.apk
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" > atvsx-artifacts/apk-badging.txt
-          grep -q "package: name='com.kilon.agentvscreen.lab'" atvsx-artifacts/apk-badging.txt
-          grep -q "application-label:'ATVSX'" atvsx-artifacts/apk-badging.txt
+          grep -q "package: name='com.kilon.agentvscreen.vtasa'" atvsx-artifacts/apk-badging.txt
+          grep -q "application-label:'VTASA'" atvsx-artifacts/apk-badging.txt
           grep -q "versionCode='24'" atvsx-artifacts/apk-badging.txt
-          grep -q "versionName='1.1.6-atvsx.16'" atvsx-artifacts/apk-badging.txt
+          grep -q "versionName='1.1.6-vtasa.1'" atvsx-artifacts/apk-badging.txt
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK" > atvsx-artifacts/signature-verification.txt
           python3 - <<'PYCERT'
           import pathlib, re

@@ -7,7 +7,7 @@ import java.security.SecureRandom
 /** Port, access token and turn length; everything a caller needs to connect, in one place. */
 object ApiConfig {
     private const val PREFS = "agent_vscreen_api"
-    const val DEFAULT_PORT = 18766
+    const val DEFAULT_PORT = 18767
     private lateinit var prefs: SharedPreferences
 
     fun init(ctx: Context) {
@@ -39,7 +39,7 @@ object ApiConfig {
 
     /** Device name of the built-in node in the tailnet. */
     var tailnetHostname: String
-        get() = prefs.getString("tailnet_host", null)?.takeIf { it.isNotBlank() } ?: "atvsx"
+        get() = prefs.getString("tailnet_host", null)?.takeIf { it.isNotBlank() } ?: "vtasa"
         set(v) { prefs.edit().putString("tailnet_host", v.trim().lowercase().replace(Regex("[^a-z0-9-]"), "-").trim('-').take(40)).apply() }
 
     /** Optional control server (Headscale); null = Tailscale's own. */
@@ -55,13 +55,13 @@ object ApiConfig {
     fun setPort(p: Int) { prefs.edit().putInt("port", PortSettingsPolicy.requireValid(p)).apply() }
     fun resetToken() { prefs.edit().putString("token", newToken()).apply() }
 
-    /** One line that installs the `vscreen` command in Termux / a proot or chroot Linux / adb shell and stores the token. */
+    /** One line that installs the `vtasa` command in Termux / a proot or chroot Linux / adb shell and stores the token. */
     fun installLine(): String = "curl -fsS $baseUrl/cli | sh -s -- install $token"
 
     /** MCP client config (streamable HTTP). */
     fun mcpJson(): String = """{
   "mcpServers": {
-    "atvsx": {
+    "vtasa": {
       "type": "http",
       "url": "$baseUrl/mcp",
       "headers": { "Authorization": "Bearer $token" }

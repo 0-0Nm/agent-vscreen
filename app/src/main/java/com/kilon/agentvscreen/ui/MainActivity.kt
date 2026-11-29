@@ -132,7 +132,7 @@ class MainActivity : ComponentActivity() {
     private fun diagnostics(items: List<Setup.Item>): String {
         val s = BackgroundOperation.state.value
         return buildString {
-            appendLine("ATVSX ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT}) · ${Build.MANUFACTURER} ${Build.MODEL}")
+            appendLine("VTASA ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT}) · ${Build.MANUFACTURER} ${Build.MODEL}")
             appendLine("服务：${if (HostService.isAlive) "运行中" else "已停止"} · 127.0.0.1:${ApiConfig.port} · ${HostService.server?.lastError ?: "无错误"}")
             appendLine("后台：${com.kilon.agentvscreen.host.Liveness.json()}")
             appendLine("连接：${s.connection}${s.connectionError?.let { "（$it）" } ?: ""} · 副屏 ${s.displayId ?: "无"} ${s.screenWidth}x${s.screenHeight} · 会话 ${s.ownerSessionId ?: "-"} · ${Palette.word(modeOf(s))}")
@@ -184,7 +184,7 @@ class MainActivity : ComponentActivity() {
             com.kilon.agentvscreen.host.Liveness.problem()?.let { p ->
                 Banner("后台运行受限", p, Palette.stopped, "去设置") {
                     val opened = com.kilon.agentvscreen.host.Liveness.openBackgroundSettings(this@MainActivity)
-                    Toast.makeText(this@MainActivity, "已打开：$opened。把 ATVSX 设为允许自启动、关联启动和后台活动", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this@MainActivity, "已打开：$opened。把 VTASA 设为允许自启动、关联启动和后台活动", Toast.LENGTH_LONG).show()
                 }
             }
 
@@ -215,7 +215,7 @@ class MainActivity : ComponentActivity() {
                     }
                     if (items.any { it.key == "vendor_bg" && !it.ok }) Button(onClick = {
                         val opened = com.kilon.agentvscreen.host.Liveness.openBackgroundSettings(this@MainActivity)
-                        Toast.makeText(this@MainActivity, "已打开：$opened。把 ATVSX 改成手动管理，允许自启动、关联启动和后台活动", Toast.LENGTH_LONG).show()
+                        Toast.makeText(this@MainActivity, "已打开：$opened。把 VTASA 改成手动管理，允许自启动、关联启动和后台活动", Toast.LENGTH_LONG).show()
                         tick++
                     }) { Text("去设置后台管理") }
                     OutlinedButton(onClick = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }) { Text("无障碍设置") }
@@ -244,7 +244,7 @@ class MainActivity : ComponentActivity() {
                     BackgroundOperation.setIdlePowerSave(it)
                 }
                 Text("一轮的长度", fontWeight = FontWeight.Medium, fontSize = 14.sp)
-                Text("agent 安静多久算这轮结束：之后副屏省电暂停，10 分钟后释放（agent 也可以用 vscreen done 马上结束）",
+                Text("agent 安静多久算这轮结束：之后副屏省电暂停，10 分钟后释放（agent 也可以用 vtasa done 马上结束）",
                     fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 var quiet by remember { mutableIntStateOf(ApiConfig.quietMinutes) }
                 val opts = listOf(1, 3, 5, 10, 30)
@@ -258,7 +258,7 @@ class MainActivity : ComponentActivity() {
             Block("应用限制") { VScreenAppRules() }
 
             Diagnostics(items)
-            Text("ATVSX ${BuildConfig.VERSION_NAME} · 副屏能力来自 Minis VScreen", fontSize = 11.sp,
+            Text("VTASA ${BuildConfig.VERSION_NAME} · 副屏能力来自 Minis VScreen", fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 12.dp))
         }
     }
@@ -276,7 +276,7 @@ class MainActivity : ComponentActivity() {
                     Image(painterResource(R.drawable.ic_logo), null, Modifier.size(52.dp).clip(RoundedCornerShape(14.dp)))
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("ATVSX", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                        Text("VTASA", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                         Text("给任何手机 agent 用的后台副屏", color = Color(0xB3FFFFFF), fontSize = 13.sp)
                     }
                     Switch(checked = serviceOn, onCheckedChange = setOn)
@@ -338,10 +338,10 @@ class MainActivity : ComponentActivity() {
         }
         if (portEditorOpen) AlertDialog(
             onDismissRequest = { if (!busy) portEditorOpen = false },
-            title = { Text("修改 ATVSX 连接端口") },
+            title = { Text("修改 VTASA 连接端口") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("填写 1024–65535。保存后仅重启本版本接口监听；服务关闭时只保存。内置 Tailscale 正在运行时，请先关闭 ATVSX 服务再改端口，再开启服务。旧 MCP / HTTP / 命令行地址需重新复制。")
+                    Text("填写 1024–65535。保存后仅重启本版本接口监听；服务关闭时只保存。内置 Tailscale 正在运行时，请先关闭 VTASA 服务再改端口，再开启服务。旧 MCP / HTTP / 命令行地址需重新复制。")
                     OutlinedTextField(value = input, onValueChange = { input = it }, enabled = !busy,
                         singleLine = true, label = { Text("端口") }, isError = port == null,
                         supportingText = { Text(if (port == null) "请输入 1024–65535 的整数" else "本机地址：127.0.0.1:$port") })
@@ -392,12 +392,12 @@ class MainActivity : ComponentActivity() {
             val hint = @Composable { t: String -> Text(t, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             when (tab) {
                 0 -> {
-                    hint("Termux、Minis 等带终端的 agent：复制下面这段话发给它。它会装好 vscreen 命令，并按你的要求把一段说明存进它自己的长期记忆，以后的新对话里也知道手机上有这个工具。")
+                    hint("Termux、Minis 等带终端的 agent：复制下面这段话发给它。它会装好 vtasa 命令，并按你的要求把一段说明存进它自己的长期记忆，以后的新对话里也知道手机上有这个工具。")
                     Button(onClick = { copy("给 agent 的话", AgentGuide.onboard()) }, modifier = Modifier.fillMaxWidth()) { Text("复制给 agent 的话（推荐）") }
                     TextButton(onClick = { rawOpen = !rawOpen }) { Text(if (rawOpen) "收起安装命令" else "只要安装命令") }
                     AnimatedVisibility(rawOpen) {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            hint("只把命令给 agent 的话，大多数 agent 装完就忘了，新对话里不知道有 vscreen。")
+                            hint("只把命令给 agent 的话，大多数 agent 装完就忘了，新对话里不知道有 vtasa。")
                             Code(ApiConfig.installLine()) { copy("安装命令", ApiConfig.installLine()) }
                         }
                     }
@@ -443,7 +443,7 @@ class MainActivity : ComponentActivity() {
             l.cameBack -> Triple(Palette.takeover, "agent 记住了", "安装后，agent 在隔了一段时间的新对话里又主动用了 ${l.comebacks} 次（最近 ${fmt.format(java.util.Date(l.lastComebackAt))}）。" +
                 (l.rememberedWhere?.let { "它说存在了「$it」。" } ?: ""))
             l.remembered -> Triple(Palette.standby, "agent 说已记住", "存在了「${l.rememberedWhere}」（${fmt.format(java.util.Date(l.rememberedAt))}）。等它在新对话里主动用起来，这里会变成“记住了”。")
-            else -> Triple(Palette.stopped, "agent 还没确认记住", "${fmt.format(java.util.Date(l.installAt))} 装好了 vscreen，但 agent 没有报告把说明存在哪。新对话里它可能不知道有这个工具：再把“给 agent 的话”发给它一次，或把下面那句放进它的自定义指令。")
+            else -> Triple(Palette.stopped, "agent 还没确认记住", "${fmt.format(java.util.Date(l.installAt))} 装好了 vtasa，但 agent 没有报告把说明存在哪。新对话里它可能不知道有这个工具：再把“给 agent 的话”发给它一次，或把下面那句放进它的自定义指令。")
         }
         Column(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(color.copy(alpha = 0.10f))
@@ -475,8 +475,8 @@ class MainActivity : ComponentActivity() {
             }
         }
         val remoteLine: @Composable (String) -> Unit = { host ->
-            val line = "VSCREEN_URL=http://$host:${ApiConfig.port} VSCREEN_TOKEN=$token vscreen status"
-            Text("在你 Tailscale 网络里的另一台设备上（装好 curl，先 curl -fsS http://$host:${ApiConfig.port}/cli > vscreen && chmod +x vscreen）：", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val line = "VTASA_URL=http://$host:${ApiConfig.port} VTASA_TOKEN=$token vtasa status"
+            Text("在你 Tailscale 网络里的另一台设备上（装好 curl，先 curl -fsS http://$host:${ApiConfig.port}/cli > vtasa && chmod +x vtasa）：", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Code(line) { copy("远程调用示例", line) }
         }
         when (mode) {
@@ -547,7 +547,7 @@ class MainActivity : ComponentActivity() {
                 OutlinedButton(onClick = {
                     runCatching {
                         startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
-                            .putExtra(Intent.EXTRA_SUBJECT, "ATVSX 诊断").putExtra(Intent.EXTRA_TEXT, diagnostics(items)), "发送诊断"))
+                            .putExtra(Intent.EXTRA_SUBJECT, "VTASA 诊断").putExtra(Intent.EXTRA_TEXT, diagnostics(items)), "发送诊断"))
                     }
                 }) { Icon(Icons.Filled.Share, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text("分享") }
             }

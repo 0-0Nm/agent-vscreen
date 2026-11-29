@@ -359,9 +359,9 @@ object BackgroundOperation {
         refreshStatus()
         val s = _state.value
         val error: String? = when (s.privilege) {
-            Privilege.NOT_INSTALLED -> "未安装 Shizuku：请用户安装并启动 Shizuku（或 Sui），再打开 ATVSX 授权"
+            Privilege.NOT_INSTALLED -> "未安装 Shizuku：请用户安装并启动 Shizuku（或 Sui），再打开 VTASA 授权"
             Privilege.NOT_RUNNING -> "Shizuku 服务未启动，请用无线调试启动后重试"
-            Privilege.NOT_AUTHORIZED -> "ATVSX 尚未获得 Shizuku 授权"
+            Privilege.NOT_AUTHORIZED -> "VTASA 尚未获得 Shizuku 授权"
             Privilege.READY -> {
                 val r = VScreenShell.run(arrayOf("id"), 5_000L)
                 if (r.exitCode != 0) "特权通道无响应：${r.combined.take(160)}"
@@ -473,7 +473,7 @@ object BackgroundOperation {
     }
 
     // Local manual creation has its own lifetime, not a synthetic AI task.
-    private const val MANUAL_DISPLAY_OWNER = "atvsx-local-human"
+    private const val MANUAL_DISPLAY_OWNER = "vtasa-local-human"
     private var manualView: InspectorViewTicket? = null
     internal fun manuallyOpened(): Boolean = synchronized(lock) {
         val ticket = manualView ?: return@synchronized false
@@ -481,10 +481,10 @@ object BackgroundOperation {
     }
     private fun requireDisplayConnection(explicitLocal: Boolean) {
         val state = _state.value
-        if (!state.enabled) throw ActionError("DISABLED", "请先在首页启动 ATVSX 服务")
+        if (!state.enabled) throw ActionError("DISABLED", "请先在首页启动 VTASA 服务")
         if (state.connection == Connection.READY) return
         if (!explicitLocal && state.needsExplicitReconnect && state.connection == Connection.DISCONNECTED)
-            throw ActionError("NOT_CONNECTED", "连接已停止，请在 ATVSX 本机重新连接")
+            throw ActionError("NOT_CONNECTED", "连接已停止，请在 VTASA 本机重新连接")
         val after = connect()
         if (after.connection != Connection.READY)
             throw ActionError("NOT_CONNECTED", after.connectionError ?: "副屏连接未就绪")
@@ -506,7 +506,7 @@ object BackgroundOperation {
             if (emptyGeneration != null && !ManualDisplayPolicy.matchesPicker(null, emptyGeneration, _state.value.displayId, _state.value.generation))
                 throw ActionError("STALE_SCREEN", "已出现其他副屏，请重新选择应用")
             when (ManualDisplayPolicy.open(_state.value.enabled, _state.value.connection == Connection.READY, display?.released == false)) {
-                ManualDisplayPolicy.Decision.SERVICE_OFF -> throw ActionError("DISABLED", "请先在首页启动 ATVSX 服务")
+                ManualDisplayPolicy.Decision.SERVICE_OFF -> throw ActionError("DISABLED", "请先在首页启动 VTASA 服务")
                 ManualDisplayPolicy.Decision.NOT_CONNECTED -> throw ActionError("NOT_CONNECTED", "请先连接 Shizuku；无需连接 AI 或 MCP")
                 ManualDisplayPolicy.Decision.REUSE -> {
                     val current = display!!
@@ -527,7 +527,7 @@ object BackgroundOperation {
                 ManualDisplayPolicy.Decision.CREATE -> Unit
             }
             val (w, h, dpi) = screenSizeFor(ctx())
-            val d = VScreenDisplay.create(ctx(), "atvsx-manual-display", w, h, dpi).getOrElse {
+            val d = VScreenDisplay.create(ctx(), "vtasa-manual-display", w, h, dpi).getOrElse {
                 throw ActionError("CREATE_FAILED", it.message ?: "创建副屏失败，请检查 Shizuku 连接")
             }
             // Never use an untrusted fallback for local application launching.
@@ -779,7 +779,7 @@ object BackgroundOperation {
         val at = _state.value.stoppedAt
         val whenText = if (at > 0) java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date(at)) + " " else ""
         return "用户在 ${whenText}按了悬浮窗上的“停止 AI”，所以你的操作现在都会被拒绝（动作没有执行）。这是用户的安全开关，你解除不了，不要重试。" +
-            "请原样转告用户：要让我继续，下拉通知栏，在“已停止 AI”那条通知上点“允许继续”；也可以点悬浮窗上的“交还 AI”，或打开 ATVSX 首页点“允许继续”。"
+            "请原样转告用户：要让我继续，下拉通知栏，在“已停止 AI”那条通知上点“允许继续”；也可以点悬浮窗上的“交还 AI”，或打开 VTASA 首页点“允许继续”。"
     }
 
     fun setTitle(sessionId: String, title: String?) {
@@ -841,7 +841,7 @@ object BackgroundOperation {
             val cur = display
             val s = _state.value
             if (cur != null && !cur.released) {
-                if (manuallyOpened()) throw ActionError("BUSY", "用户正在手动使用副屏；请用户在 ATVSX 点击“保留页面并交给 AI”后再接手")
+                if (manuallyOpened()) throw ActionError("BUSY", "用户正在手动使用副屏；请用户在 VTASA 点击“保留页面并交给 AI”后再接手")
                 if (s.takeoverSessionId != null && s.ownerSessionId != sid) throw busy(s.ownerSessionId)
                 if (s.ownerSessionId == sid) {
                     cancelIdleRelease()
@@ -886,7 +886,7 @@ object BackgroundOperation {
                     setupGeometry(d)
                     if (!tasks.containsKey(sid)) tasks[sid] = TaskInfo(sid)
                     val prevPid = runCatching { prefs.getInt(K_HOST_PID, 0) }.getOrDefault(0)
-                    val why = "ATVSX 进程重启过（${if (prevPid > 0) "原进程 $prevPid，" else ""}现进程 ${android.os.Process.myPid()}），" +
+                    val why = "VTASA 进程重启过（${if (prevPid > 0) "原进程 $prevPid，" else ""}现进程 ${android.os.Process.myPid()}），" +
                         "上一轮的任务已中断：副屏上的页面、计数和计划都可能和你记得的不一样"
                     tasks[sid]?.let { it.rereadRequired = true; it.rereadReason = why }
                     hostRestartNote = why
@@ -905,7 +905,7 @@ object BackgroundOperation {
             // Build the screen in the app's own orientation: a landscape app on a landscape screen
             // never rotates it, so its window, surface and our frames all have one size.
             val (w, h) = when (landscape) { true -> maxOf(w0, h0) to minOf(w0, h0); false -> minOf(w0, h0) to maxOf(w0, h0); null -> w0 to h0 }
-            val d = VScreenDisplay.create(ctx(), "minis-background-$sid".take(48), w, h, dpi).getOrElse {
+            val d = VScreenDisplay.create(ctx(), "minis-background-vtasa-$sid".take(48), w, h, dpi).getOrElse {
                 _state.update { st -> st.copy(note = it.message) }
                 throw ActionError("CREATE_FAILED", it.message ?: "创建虚拟显示屏失败")
             }

@@ -37,4 +37,13 @@ class AgentGuideReviewTest {
             assertTrue(text.contains("layout-propose")); assertTrue(text.contains("layout-wait"))
         }
     }
+    @Test fun companionGuideAndConnectionsUseIsolatedDefaults() {
+        assertEquals(18767, ApiConfig.DEFAULT_PORT)
+        assertEquals("http://127.0.0.1:18767", ApiConfig.baseUrl)
+        assertEquals("vtasa", ApiConfig.tailnetHostname)
+        assertTrue(ApiConfig.installLine().contains("127.0.0.1:18767/cli"))
+        assertTrue(ApiConfig.mcpJson().contains("\"vtasa\""))
+        assertTrue(AgentGuide.guide().contains("vtasa"))
+        assertFalse(AgentGuide.guide().contains("`atvsx"))
+    }
 }

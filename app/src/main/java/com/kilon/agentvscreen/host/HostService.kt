@@ -90,7 +90,7 @@ class HostService : Service() {
             when (action) {
                 com.kilon.agentvscreen.api.PortSettingsPolicy.Change.UNCHANGED -> return "端口未变化。若正在冲突，请选择其他端口。"
                 com.kilon.agentvscreen.api.PortSettingsPolicy.Change.STOP_BUILTIN_FIRST ->
-                    return "尚未修改：正在使用内置 Tailscale。请先在首页关闭 ATVSX 服务，再修改端口并重新启动服务，避免新旧内置节点重叠。"
+                    return "尚未修改：正在使用内置 Tailscale。请先在首页关闭 VTASA 服务，再修改端口并重新启动服务，避免新旧内置节点重叠。"
                 else -> Unit
             }
             ApiConfig.setPort(requested)
@@ -159,7 +159,7 @@ class HostService : Service() {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("review_proposal_id", id)
             val open = PendingIntent.getActivity(this, REVIEW_NOTE_ID, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             val n = NotificationCompat.Builder(this, REVIEW_CHANNEL).setSmallIcon(com.kilon.agentvscreen.R.drawable.ic_stat)
-                .setContentTitle("ATVSX 有一项布局建议待确认").setContentText("点开查看，不会自动确认")
+                .setContentTitle("VTASA 有一项布局建议待确认").setContentText("点开查看，不会自动确认")
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setOnlyAlertOnce(true).setAutoCancel(true).setContentIntent(open).build()
             nm.notify(REVIEW_NOTE_ID, n)
             notifiedReview = id
@@ -241,7 +241,7 @@ class HostService : Service() {
     private fun notification(): Notification {
         val nm = getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 26 && nm?.getNotificationChannel(CHANNEL) == null)
-            nm?.createNotificationChannel(NotificationChannel(CHANNEL, "ATVSX 服务", NotificationManager.IMPORTANCE_LOW))
+            nm?.createNotificationChannel(NotificationChannel(CHANNEL, "VTASA 服务", NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 1, Intent(this, HostService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
         val err = server?.lastError ?: Liveness.problem()
@@ -251,9 +251,9 @@ class HostService : Service() {
         val b = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(com.kilon.agentvscreen.R.drawable.ic_stat)
             .setContentTitle(when {
-                s.userStopped -> "ATVSX · AI 已停止"
-                s.windowHidden && s.displayId != null -> "ATVSX · AI 在后台工作（小窗已收起）"
-                else -> "ATVSX 服务运行中"
+                s.userStopped -> "VTASA · AI 已停止"
+                s.windowHidden && s.displayId != null -> "VTASA · AI 在后台工作（小窗已收起）"
+                else -> "VTASA 服务运行中"
             })
             .setContentText(err ?: "$where · CLI / HTTP / MCP")
             .setContentIntent(open)
