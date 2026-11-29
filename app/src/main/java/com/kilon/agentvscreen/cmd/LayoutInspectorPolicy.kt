@@ -3,6 +3,15 @@ package com.kilon.agentvscreen.cmd
 /** Pure, conservative policy shared by the native inspector and its command. No input injection. */
 internal object LayoutInspectorPolicy {
     const val MAX_FRAME_AGE_MS = 2_000L
+    private val virtualDisplayLine = Regex("""^Display ([0-9]+) \(Virtual display\): displayName="([^"]+)"$""")
+    fun compositorId(listing: String, exactName: String): String? {
+        if (!exactName.startsWith("minis-background-")) return null
+        return listing.lineSequence().mapNotNull { virtualDisplayLine.matchEntire(it.trim()) }
+            .filter { it.groupValues[2] == exactName }
+            .toList().singleOrNull()?.groupValues?.get(1)
+            ?.toULongOrNull()?.takeIf { it > 0uL }?.toString()
+    }
+
     /** Retry only transient frame failures. Neither a timeout nor a retry promotes a rejected snapshot. */
     fun <T> retryDesignCapture(now: () -> Long, attempt: () -> T, retryReason: (T) -> String?,
                                prepareRetry: (String, Long) -> Boolean, discard: (T) -> Unit): T {

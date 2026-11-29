@@ -86,4 +86,21 @@ class LayoutInspectorPolicyTest {
         assertEquals(3, attempts)
         assertEquals(2, discards)
     }
+    @Test fun compositorLookupNeverUsesPhysicalOrOtherVirtualDisplay() {
+        val name = "minis-background-test"
+        val listing = """Display 123 (HWC display 0): displayName="$name"
+Display 11529215046417927800 (Virtual display): displayName="$name"
+Display 99 (Virtual display): displayName="$name-other""""
+        assertEquals("11529215046417927800", LayoutInspectorPolicy.compositorId(listing, name))
+        assertNull(LayoutInspectorPolicy.compositorId(listing, "minis-background-missing"))
+        assertNull(LayoutInspectorPolicy.compositorId(listing, "default"))
+    }
+    @Test fun compositorLookupRejectsAmbiguousOrInvalidIds() {
+        val name = "minis-background-test"
+        fun row(id: String) = "Display $id (Virtual display): displayName=\"$name\""
+        val valid = row("42")
+        assertNull(LayoutInspectorPolicy.compositorId(valid + "\n" + row("43"), name))
+        assertNull(LayoutInspectorPolicy.compositorId(valid + "\n" + row("18446744073709551616"), name))
+        assertNull(LayoutInspectorPolicy.compositorId(row("0"), name))
+    }
 }

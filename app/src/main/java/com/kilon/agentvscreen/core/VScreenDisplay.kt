@@ -9,6 +9,7 @@ import android.media.ImageReader
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
+import android.view.Display
 import com.kilon.agentvscreen.host.AppLogger
 import com.kilon.agentvscreen.host.DevilLog
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -212,6 +213,15 @@ class VScreenDisplay private constructor(
         return true
     }
     private var watchContext: Context? = null
+
+    /** Match the active logical display, never the default display or a caller-supplied name. */
+    internal fun virtualCaptureName(): String? {
+        if (displayId <= 0 || released || !shellOwned || parked) return null
+        val dm = watchContext?.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager ?: return null
+        val target = dm.getDisplay(displayId) ?: return null
+        return target.name.takeIf { target.isValid && target.state == Display.STATE_ON && it.startsWith("minis-background-") }
+    }
+
 
     private fun applyDisplay(disp: android.view.Display) {
         val pt = android.graphics.Point()

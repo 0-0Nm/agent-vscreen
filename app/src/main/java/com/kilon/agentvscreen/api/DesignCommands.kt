@@ -15,7 +15,7 @@ internal const val DESIGN_HELP = """
 HTTP 客户端也可把同一 JSON 对象 POST 到已认证的 /v1/designs。
 新版在提交对象加 designId、parentRevisionId、reviewKey；parentRevisionId 必须是最新版本。
 在同一会话查询反馈；reviewKey 不公开。用户在 ATVSX 主屏首页「设计稿」提交反馈。PENDING 不是同意。
-不接收外部图片、地址、文件或脚本。旧帧或采集中换帧会短时重试；仍无法对齐时不发稿，查看 reason 后重新采集稳定页面。底图引用约5分钟有效，最近4次可提交，已提交稿保留自己的底图。每个设计最多 5 版，最多 10 个设计；应用进程退出后清空。
+不接收外部图片、地址、文件或脚本。旧帧或采集中换帧会短时重试；支持时只对本会话的自有副屏按需取帧；仍无法对齐时不发稿，查看 reason 后重新采集稳定页面。底图引用约5分钟有效，最近4次可提交，已提交稿保留自己的底图。每个设计最多 5 版，最多 10 个设计；应用进程退出后清空。
 """
 
 internal fun designCommand(argv:List<String>, session:String): NativeOffloadResult {

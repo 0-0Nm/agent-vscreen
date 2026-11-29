@@ -1,6 +1,8 @@
 package com.kilon.agentvscreen.cmd
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.Base64
 import android.os.SystemClock
 import android.view.Display
 import com.kilon.agentvscreen.core.BackgroundOperation
@@ -65,7 +67,7 @@ internal object LayoutInspector {
             }
             if (pkg == null) throw ActionError("TARGET_UNAVAILABLE", "未找到副屏应用")
             if (VScreenStore.ruleFor(pkg) == VScreenStore.Rule.BLOCK) throw ActionError("APP_BLOCKED", "用户禁止读取此副屏应用")
-            LayoutInspectorPolicy.retryDesignCapture(
+            val cached = LayoutInspectorPolicy.retryDesignCapture(
                 now = SystemClock::elapsedRealtime,
                 attempt = {
                     if (sameScope()) captureExisting(d, 200, 20, ::sameScope)
@@ -86,8 +88,62 @@ internal object LayoutInspector {
                 },
                 discard = { it.bitmap?.recycle() },
             )
+            if (cached.data.optString("alignment") !in transientFrameReasons || !safeTree(cached.data)) cached
+            else captureOnDemand(d, cached, ::sameScope)
         }
     }
+    private val transientFrameReasons = setOf("CACHED_FRAME", "NO_FRAME", "FRAME_CHANGED_DURING_CAPTURE")
+
+    private fun safeTree(data: JSONObject): Boolean = data.optBoolean("available") &&
+        !data.optBoolean("contains_password", true) && !data.optBoolean("truncated", true) &&
+        data.optString("alignment") in transientFrameReasons + "BEST_EFFORT"
+
+    private fun captureOnDemand(d: VScreenDisplay, before: LayoutSnapshot, sameScope: () -> Boolean): LayoutSnapshot {
+        val old = before.data
+        val w = old.optInt("width"); val h = old.optInt("height")
+        if (w !in 100..4096 || h !in 100..4096 || w != d.inputWidth || h != d.inputHeight || !sameScope()) return before
+        val name = d.virtualCaptureName() ?: return before
+        fun lookup(): String? {
+            val r = runCatching { VScreenShell.run(arrayOf("/system/bin/dumpsys", "SurfaceFlinger", "--display-id"), 600L) }.getOrNull() ?: return null
+            return if (r.exitCode == 0) LayoutInspectorPolicy.compositorId(r.stdout, name) else null
+        }
+        val id = lookup() ?: return before
+        if (!sameScope() || d.virtualCaptureName() != name) return before
+        // The only variable passed to the shell is a normalized unsigned numeric compositor ID.
+        // Capture to bounded stdout; no files, main-screen fallback, input or surface reset.
+        val start = SystemClock.elapsedRealtime()
+        val cmd = "set -o pipefail; /system/bin/screencap -d $id -p | /system/bin/base64 | /system/bin/head -c 4194305"
+        val r = runCatching { VScreenShell.run(arrayOf("/system/bin/sh", "-c", cmd), 1400L) }.getOrNull() ?: return before
+        val capturedAt = SystemClock.elapsedRealtime()
+        if (r.exitCode != 0 || r.stdout.length !in 1..4194304) return before
+        val png = try { Base64.decode(r.stdout, Base64.DEFAULT) } catch (_: IllegalArgumentException) { return before }
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(png, 0, png.size, bounds)
+        if (bounds.outMimeType != "image/png" || bounds.outWidth != w || bounds.outHeight != h) return before
+        if (!sameScope() || d.virtualCaptureName() != name || lookup() != id) return before
+        // Re-read the scoped tree after the new frame; never attach a different page or window tree.
+        val after = captureExisting(d, 200, 20, sameScope)
+        try {
+            val data = after.data
+            if (!safeTree(data) || data.optString("targetPackage") != old.optString("targetPackage") ||
+                data.optJSONArray("nodes")?.toString() != old.optJSONArray("nodes")?.toString() ||
+                !sameScope() || d.virtualCaptureName() != name ||
+                SystemClock.elapsedRealtime() - start > LayoutInspectorPolicy.MAX_FRAME_AGE_MS) return before
+            val picture = BitmapFactory.decodeByteArray(png, 0, png.size) ?: return before
+            if (!sameScope() || d.virtualCaptureName() != name ||
+                SystemClock.elapsedRealtime() - start > LayoutInspectorPolicy.MAX_FRAME_AGE_MS) {
+                picture.recycle(); return before
+            }
+            before.bitmap?.recycle()
+            data.put("alignment", "BEST_EFFORT").put("boxes_enabled", true).put("screenshot_suppressed", false)
+                .put("frame_source", "scoped_compositor").put("frame_version", JSONObject.NULL)
+                .put("frame_received_at_ms", capturedAt).put("frame_converted_at_ms", capturedAt)
+                .put("frame_age_ms", SystemClock.elapsedRealtime() - capturedAt).put("frame_width", w).put("frame_height", h)
+            com.kilon.agentvscreen.host.DevilLog.layout(d.displayId, data.optJSONArray("nodes")?.length() ?: 0, false, "BEST_EFFORT")
+            return LayoutSnapshot(data, picture).also { rememberSnapshot(it) }
+        } finally { after.bitmap?.recycle() }
+    }
+
     /** Local human-only entry; the ticket cannot be supplied through an MCP command. */
     fun captureLocal(ticket: InspectorViewTicket, maxNodes: Int = 200, maxDepth: Int = 20): LayoutSnapshot {
         limits(maxNodes, maxDepth)
