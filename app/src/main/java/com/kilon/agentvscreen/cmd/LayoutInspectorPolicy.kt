@@ -3,6 +3,25 @@ package com.kilon.agentvscreen.cmd
 /** Pure, conservative policy shared by the native inspector and its command. No input injection. */
 internal object LayoutInspectorPolicy {
     const val MAX_FRAME_AGE_MS = 2_000L
+    /** Retry only transient frame failures. Neither a timeout nor a retry promotes a rejected snapshot. */
+    fun <T> retryDesignCapture(now: () -> Long, attempt: () -> T, retryReason: (T) -> String?,
+                               prepareRetry: (String, Long) -> Boolean, discard: (T) -> Unit): T {
+        val deadline = now() + 900L
+        repeat(3) { index ->
+            val snapshot = attempt()
+            val reason = retryReason(snapshot)
+            val remaining = deadline - now()
+            if (index == 2 || remaining <= 0 ||
+                reason !in setOf("CACHED_FRAME", "NO_FRAME", "FRAME_CHANGED_DURING_CAPTURE")) return snapshot
+            val retry = try { prepareRetry(checkNotNull(reason), remaining) } catch (t: Throwable) {
+                discard(snapshot)
+                throw t
+            }
+            if (!retry || now() >= deadline) return snapshot
+            discard(snapshot)
+        }
+        error("unreachable")
+    }
     fun alignment(pageSame: Boolean, hasFrame: Boolean, sensitive: Boolean, truncated: Boolean,
                   ageMs: Long, frameStable: Boolean, dimensionsMatch: Boolean, displayOn: Boolean): String = when {
         !pageSame -> "PAGE_CHANGED"

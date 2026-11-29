@@ -44,4 +44,46 @@ class LayoutInspectorPolicyTest {
         val cycle=listOf(LayoutInspectorPolicy.Box(1,2,1,0,0,10,10,true,"match"),LayoutInspectorPolicy.Box(2,1,1,0,0,10,10,true,"parent"))
         assertEquals(2,LayoutInspectorPolicy.visibleRows(cycle,emptySet(),"match").size)
     }
+    @Test fun staleThenRacingFrameReacquiresTheEntireSnapshot() {
+        val snapshots = listOf("CACHED_FRAME", "FRAME_CHANGED_DURING_CAPTURE", "BEST_EFFORT")
+        val discarded = mutableListOf<String>()
+        val preparation = mutableListOf<String>()
+        var index = 0
+        val found = LayoutInspectorPolicy.retryDesignCapture({ 0L }, { snapshots[index++] }, { it },
+            { reason, _ -> preparation.add(reason); true }, { discarded.add(it) })
+        assertEquals("BEST_EFFORT", found)
+        assertEquals(snapshots.take(2), discarded)
+        assertEquals(discarded, preparation)
+        assertEquals(3, index)
+    }
+    @Test fun unavailableFreshFrameDoesNotReuseStaleFrameAsSuccess() {
+        var attempts = 0
+        val result = LayoutInspectorPolicy.retryDesignCapture({ 0L }, { attempts++; "CACHED_FRAME" }, { it },
+            { _, _ -> false }, { fail("returned snapshot must not be discarded here") })
+        assertEquals("CACHED_FRAME", result)
+        assertEquals(1, attempts)
+    }
+    @Test fun refusesPermanentFailuresWithoutRetrying() {
+        for (reason in listOf("SENSITIVE_CONTENT", "TREE_TRUNCATED", "PAGE_CHANGED", "MIXED_WINDOWS",
+            "COORDINATE_SPACE_MISMATCH", "DISPLAY_NOT_ON", "BEST_EFFORT")) {
+            assertEquals(reason, LayoutInspectorPolicy.retryDesignCapture({ 0L }, { reason }, { it },
+                { _, _ -> fail("unexpected retry for $reason"); false }, { fail("unexpected discard") }))
+        }
+    }
+    @Test fun retryBudgetDoesNotStartAnotherCaptureAfterDeadline() {
+        var tick = 0L
+        var attempts = 0
+        val result = LayoutInspectorPolicy.retryDesignCapture({ tick }, { attempts++; "NO_FRAME" }, { it },
+            { _, remaining -> assertEquals(900L, remaining); tick += remaining; true }, { fail("unexpected discard") })
+        assertEquals("NO_FRAME", result)
+        assertEquals(1, attempts)
+    }
+    @Test fun repeatedRacesAreCappedAtThreeAttempts() {
+        var attempts = 0
+        var discards = 0
+        assertEquals("FRAME_CHANGED_DURING_CAPTURE", LayoutInspectorPolicy.retryDesignCapture({ 0L },
+            { attempts++; "FRAME_CHANGED_DURING_CAPTURE" }, { it }, { _, _ -> true }, { discards++ }))
+        assertEquals(3, attempts)
+        assertEquals(2, discards)
+    }
 }

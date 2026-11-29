@@ -48,6 +48,46 @@ internal object LayoutInspector {
             }
         }
     }
+    /** Design only: bound recovery to this session, display and page; do not inject input. */
+    fun captureForDesign(session: String): LayoutSnapshot {
+        if (BackgroundOperation.state.value.takeoverSessionId != null) throw ActionError("USER_TAKEOVER", "接管期间不采集布局；交还后重试")
+        return BackgroundOperation.agentAction(session, null, isRead = true, describe = "采集设计底图", strictReadOnly = true) { d ->
+            val pkg = VScreenShell.topPackage(d.displayId)
+            val activity = VScreenShell.topActivity(d.displayId)
+            val geometry = listOf(d.width, d.height, d.inputWidth, d.inputHeight, d.rotation, d.bufferTurn)
+            fun sameScope(): Boolean {
+                val st = BackgroundOperation.state.value
+                return pkg != null && BackgroundOperation.previewDisplayFor(session) === d &&
+                    st.ownerSessionId == session && !st.userStopped && st.takeoverSessionId == null && !d.released &&
+                    VScreenStore.ruleFor(pkg) != VScreenStore.Rule.BLOCK && VScreenShell.topPackage(d.displayId) == pkg &&
+                    VScreenShell.topActivity(d.displayId) == activity &&
+                    geometry == listOf(d.width, d.height, d.inputWidth, d.inputHeight, d.rotation, d.bufferTurn)
+            }
+            if (pkg == null) throw ActionError("TARGET_UNAVAILABLE", "未找到副屏应用")
+            if (VScreenStore.ruleFor(pkg) == VScreenStore.Rule.BLOCK) throw ActionError("APP_BLOCKED", "用户禁止读取此副屏应用")
+            LayoutInspectorPolicy.retryDesignCapture(
+                now = SystemClock::elapsedRealtime,
+                attempt = {
+                    if (sameScope()) captureExisting(d, 200, 20, ::sameScope)
+                    else LayoutSnapshot(JSONObject().put("available", false).put("reason", "PAGE_CHANGED"), null)
+                },
+                retryReason = { snapshot -> snapshot.data.takeIf {
+                    it.optBoolean("available") && !it.optBoolean("contains_password", true) && !it.optBoolean("truncated", true)
+                }?.optString("alignment") },
+                prepareRetry = { reason, remainingMs ->
+                    if (!sameScope()) true // Let the next attempt return PAGE_CHANGED without reading pixels.
+                    else if (VScreenAwake.stateOf(d) != Display.STATE_ON || d.parked) false
+                    else if (reason == "FRAME_CHANGED_DURING_CAPTURE") true
+                    else {
+                        val after = SystemClock.elapsedRealtime()
+                        val fresh = d.awaitFrameAfterInfo(after + 1L, minOf(remainingMs, 400L))
+                        fresh?.fresh == true && fresh.receivedAtMs >= after || !sameScope()
+                    }
+                },
+                discard = { it.bitmap?.recycle() },
+            )
+        }
+    }
     /** Local human-only entry; the ticket cannot be supplied through an MCP command. */
     fun captureLocal(ticket: InspectorViewTicket, maxNodes: Int = 200, maxDepth: Int = 20): LayoutSnapshot {
         limits(maxNodes, maxDepth)

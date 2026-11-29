@@ -15,11 +15,11 @@ internal const val DESIGN_HELP = """
 HTTP 客户端也可把同一 JSON 对象 POST 到已认证的 /v1/designs。
 新版在提交对象加 designId、parentRevisionId、reviewKey；parentRevisionId 必须是最新版本。
 在同一会话查询反馈；reviewKey 不公开。用户在 ATVSX 主屏首页「设计稿」提交反馈。PENDING 不是同意。
-不接收外部图片、地址、文件或脚本。截图缺失、陈旧或无法对齐时不发稿；重新读取稳定页面。底图引用约5分钟有效，最近4次可提交，已提交稿保留自己的底图。每个设计最多 5 版，最多 10 个设计；应用进程退出后清空。
+不接收外部图片、地址、文件或脚本。旧帧或采集中换帧会短时重试；仍无法对齐时不发稿，查看 reason 后重新采集稳定页面。底图引用约5分钟有效，最近4次可提交，已提交稿保留自己的底图。每个设计最多 5 版，最多 10 个设计；应用进程退出后清空。
 """
 
 internal fun designCommand(argv:List<String>, session:String): NativeOffloadResult {
-    fun error(code:String, message:String) = NativeOffloadResult(2,JSONObject().put("ok",false).put("code",code).put("error",message).toString())
+    fun error(code:String, message:String, reason:String? = null) = NativeOffloadResult(2,JSONObject().put("ok",false).put("code",code).put("error",message).apply { if (reason != null) put("reason",reason) }.toString())
     val value = try {
         when (argv.firstOrNull()) {
             "design-capture" -> { require(argv.size == 1); DesignCapture.capture(session) }
@@ -32,8 +32,8 @@ internal fun designCommand(argv:List<String>, session:String): NativeOffloadResu
         }
     } catch (e: com.kilon.agentvscreen.core.BackgroundOperation.ActionError) {
         return error(e.code,"无法锁定自有副屏截图，请检查副屏状态后重新采集")
-    } catch (_: DesignCaptureUnavailable) {
-        return error("DESIGN_CAPTURE_UNAVAILABLE","底图缺失、过期、不属于本会话或无法对齐；请在稳定的自有副屏重新 design-capture")
+    } catch (e: DesignCaptureUnavailable) {
+        return error("DESIGN_CAPTURE_UNAVAILABLE","底图缺失、过期、不属于本会话或无法对齐；请在稳定的自有副屏重新 design-capture", e.reason)
     } catch (_: JSONException) {
         return error("INVALID_DESIGN","设计 JSON 不符合约定，请查看 help design")
     } catch (_: IllegalArgumentException) {

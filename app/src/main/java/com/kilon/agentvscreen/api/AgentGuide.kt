@@ -82,7 +82,7 @@ description: 在手机上后台打开、查看、操作任何应用（点、滑�
 - 一步没达到预期（until 没等到、字没输进去）这段就停在那步，后面不做，注意块写现在的画面：看图再决定。type 前先点输入框，等它标“有焦点”。
 - 注意块里出现 CONFIRM_REQUIRED（付费/不可撤销：先问用户，同意后加 --confirmed）、APP_BLOCKED / APP_READ_ONLY、USER_TAKEOVER、USER_STOPPED（用户点了停止，返回里写了用户怎么解除，转告用户）时，停下告诉用户，不要重试。
 - `atvsx title "在搜耳机"` 让用户在悬浮窗上看到你在做什么；做完 `atvsx done`，副屏让出、页面保留。
-- 截图批注：先用 `design-capture` 采集当前自有副屏的固定底图和节点，再用 `design-submit` 携带此次 captureId、原尺寸和区域坐标。双框稿指定 `schemaVersion=2`，每项提供同一原图坐标的 `originalRect` / `proposedRect`、摘要和说明；黄实线是原位，蓝虚线是拟改，批注可展开。截图不可用时请在稳定页面重新采集，不发空白稿；换页必须新采集。用 `help design` 查格式，无需生图。用户从首页「设计稿」查看并反馈；同一会话凭回传的 designId、revisionId、reviewKey 用 `design-review` 查回执。不要公开 reviewKey。设计稿只审阅，不操作真实副屏；进程退出清空。
+- 截图批注：先用 `design-capture` 采集当前自有副屏的固定底图和节点，再用 `design-submit` 携带此次 captureId、原尺寸和区域坐标。双框稿指定 `schemaVersion=2`，每项提供同一原图坐标的 `originalRect` / `proposedRect`、摘要和说明；黄实线是原位，蓝虚线是拟改，批注可展开。底图采集遇旧帧或换帧会短时重试；仍失败时查看 `reason` 并在稳定页面重新采集，不发空白稿；换页必须新采集。用 `help design` 查格式，无需生图。用户从首页「设计稿」查看并反馈；同一会话凭回传的 designId、revisionId、reviewKey 用 `design-review` 查回执。不要公开 reviewKey。设计稿只审阅，不操作真实副屏；进程退出清空。
 - 全部用法：`atvsx help all`。
 """.trim()
 }

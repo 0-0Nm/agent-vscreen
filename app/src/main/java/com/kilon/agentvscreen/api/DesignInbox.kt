@@ -15,7 +15,7 @@ internal data class DesignRegion(val id:String, val originalRect:DesignRect, val
 }
 internal data class DesignFeedback(val decision:String, val regionId:String?, val text:String)
 internal class DesignImage(val width:Int, val height:Int, val jpeg:ByteArray)
-internal class DesignCaptureUnavailable : IllegalArgumentException()
+internal class DesignCaptureUnavailable(val reason: String? = null) : IllegalArgumentException()
 internal data class DesignDraft(val id:String, val revisionId:String, val version:Int, val title:String,
     val width:Int, val height:Int, val regions:List<DesignRegion>, val image:DesignImage, val feedback:DesignFeedback? = null,
     val schemaVersion:Int = 1)
