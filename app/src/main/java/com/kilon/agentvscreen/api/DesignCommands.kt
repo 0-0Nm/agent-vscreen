@@ -9,7 +9,9 @@ internal const val DESIGN_HELP = """
   design-capture
   design-submit <单个 JSON 参数>
   design-review <designId> <revisionId> <reviewKey>
-先 design-capture 读取自有副屏布局并锁定底图（MCP 同时附图）；只用本次返回的 captureId、原始宽高和原坐标，不用压缩附图的像素坐标。示例：design-submit '{"captureId":"替换为实际ID","requestId":"demo-v1","title":"设置页","width":360,"height":640,"regions":[{"id":"title","x":20,"y":20,"width":320,"height":60,"label":"标题区域"}]}'
+先 design-capture 读取自有副屏布局并锁定底图（MCP 同时附图）；只用本次返回的 captureId、原始宽高和原坐标，不用压缩附图的像素坐标。双框稿使用 schemaVersion=2；旧格式仅定位，不能混用字段。黄实线是原位，蓝虚线是拟改，拟改只作示意。
+示例：design-submit '{"schemaVersion":2,"captureId":"替换为实际ID","requestId":"demo-v2","title":"设置页","width":360,"height":640,"regions":[{"id":"title","label":"标题","originalRect":{"x":20,"y":20,"width":320,"height":60},"proposedRect":{"x":20,"y":32,"width":300,"height":60,"cornerRadius":8},"summary":"标题下移并缩窄","description":"避开状态栏，保留右侧留白。"}]}'
+两框均须在原图内；圆角只用于拟改框，单位是原图像素。点列表、任一框或批注卡都选择同一项；窄屏批注在图下，长文可展开。
 HTTP 客户端也可把同一 JSON 对象 POST 到已认证的 /v1/designs。
 新版在提交对象加 designId、parentRevisionId、reviewKey；parentRevisionId 必须是最新版本。
 在同一会话查询反馈；reviewKey 不公开。用户在 ATVSX 主屏首页「设计稿」提交反馈。PENDING 不是同意。

@@ -60,4 +60,58 @@ class DesignStoreTest {
         assertEquals("title",review(s,a)!!.getJSONObject("feedback").getString("regionId"))
         assertEquals("PENDING",review(s,b)!!.getString("status"))
     }
+    private fun comparison(p:JSONObject):JSONObject {
+        val r=p.getJSONArray("regions").getJSONObject(0)
+        val original=JSONObject()
+        for (key in listOf("x","y","width","height")) original.put(key,r.remove(key))
+        r.put("originalRect",original)
+            .put("proposedRect",JSONObject("""{"x":12,"y":24,"width":320,"height":56,"cornerRadius":8}"""))
+            .put("summary","Move and resize").put("description","Move down.\nLeave more space on the right.")
+        return p.put("schemaVersion",2)
+    }
+    @Test fun comparisonIsExplicitAndLegacyRemainsSingleFrame() {
+        val s=DesignStore()
+        val legacy=s.submit("one",payload(s).toString())
+        val newer=s.submit("one",comparison(revision(s,legacy,"v2")).toString())
+        val (v2,v1)=s.inbox.value
+        assertEquals(1,review(s,legacy)!!.getInt("schemaVersion"))
+        assertNull(v1.regions.single().proposedRect)
+        assertEquals(2,newer.getInt("schemaVersion"))
+        assertEquals(DesignRect(0,0,360,60),v2.regions.single().originalRect)
+        assertEquals(DesignRect(12,24,320,56,8),v2.regions.single().proposedRect)
+        assertTrue(v2.regions.single().description!!.contains('\n'))
+    }
+    @Test fun comparisonRejectsAmbiguousOrInvalidGeometry() {
+        val s=DesignStore()
+        fun invalid(change:(JSONObject,JSONObject)->Unit) {
+            val p=comparison(payload(s)); change(p,p.getJSONArray("regions").getJSONObject(0))
+            reject { s.submit("one",p.toString()) }
+        }
+        invalid { _,r -> r.remove("proposedRect") }
+        invalid { _,r -> r.put("x",0) }
+        invalid { _,r -> r.remove("description") }
+        invalid { _,r -> r.getJSONObject("originalRect").put("width",361) }
+        invalid { _,r -> r.getJSONObject("proposedRect").put("x",41) }
+        invalid { _,r -> r.getJSONObject("proposedRect").put("height",0) }
+        invalid { _,r -> r.getJSONObject("proposedRect").put("y",12.5) }
+        invalid { _,r -> r.getJSONObject("proposedRect").put("cornerRadius",29) }
+        invalid { p,_ -> p.put("schemaVersion",3) }
+        invalid { p,_ -> p.remove("schemaVersion") }
+        assertTrue(s.inbox.value.isEmpty())
+    }
+    @Test fun identicalBoundsAndLaterRevisionRetainTheirOwnFramesAndFeedback() {
+        val s=DesignStore(); val p=comparison(payload(s)); val r=p.getJSONArray("regions").getJSONObject(0)
+        r.put("proposedRect",JSONObject(r.getJSONObject("originalRect").toString()))
+        val a=s.submit("one",p.toString()); val before=s.inbox.value.single()
+        val b=s.submit("one",comparison(revision(s,a,"v2")).toString())
+        repeat(5) { payload(s,"evict$it") }
+        val (v2,v1)=s.inbox.value
+        assertSame(before.image,v1.image); assertNotSame(v2.image,v1.image)
+        assertEquals(v1.regions.single().originalRect,v1.regions.single().proposedRect)
+        assertNotEquals(v1.regions.single().proposedRect,v2.regions.single().proposedRect)
+        assertTrue(s.respond(v1.id,v1.revisionId,"NEEDS_CHANGES","title","Refine"))
+        assertEquals("title",review(s,a)!!.getJSONObject("feedback").getString("regionId"))
+        assertEquals("PENDING",review(s,b)!!.getString("status"))
+    }
+
 }
