@@ -103,11 +103,17 @@ import kotlinx.coroutines.withContext
 
 /** Home: is it running, is it set up, how an agent connects, the few settings, and diagnostics. */
 class MainActivity : ComponentActivity() {
+    private var designOpen by mutableStateOf(false)
+    private fun isMainDisplay() = display?.displayId == android.view.Display.DEFAULT_DISPLAY
     private var portEditorOpen by mutableStateOf(false)
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        setContent { AvsTheme { Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { Home() } } }
+        setContent { AvsTheme { Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            if (designOpen && isMainDisplay()) {
+                DesignReviewPanel(onClose = { designOpen = false }, canRespond = { isMainDisplay() && hasWindowFocus() })
+            } else Home()
+        } } }
     }
 
     override fun onResume() {
@@ -220,6 +226,10 @@ class MainActivity : ComponentActivity() {
                 setupLog.forEach { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
 
+            if (isMainDisplay()) {
+                val drafts by com.kilon.agentvscreen.api.DesignInbox.inbox.collectAsState()
+                OutlinedButton(onClick = { designOpen = true }) { Text("设计稿 · 待反馈 ${drafts.count { it.feedback == null }}") }
+            }
             Connect()
 
             PortSettings()

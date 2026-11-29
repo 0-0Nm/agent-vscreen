@@ -1,0 +1,83 @@
+package com.kilon.agentvscreen.api
+
+import java.util.UUID
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONObject
+
+internal data class DesignRegion(val id:String, val x:Int, val y:Int, val width:Int, val height:Int, val label:String)
+internal data class DesignFeedback(val decision:String, val regionId:String?, val text:String)
+internal data class DesignDraft(val id:String, val revisionId:String, val version:Int, val title:String,
+    val width:Int, val height:Int, val regions:List<DesignRegion>, val feedback:DesignFeedback? = null)
+
+/** Bounded process-local store; no live display access, file paths, scripts or image fetches. */
+internal class DesignStore {
+    private data class Entry(val owner:String, val key:String, val requestId:String, val payload:String, val draft:DesignDraft)
+    private var entries = listOf<Entry>()
+    private val state = MutableStateFlow<List<DesignDraft>>(emptyList())
+    val inbox = state.asStateFlow()
+    private fun publish() { state.value = entries.map { it.draft } }
+    private fun text(v:Any?, max:Int):String = (v as? String)?.trim()?.takeIf {
+        it.isNotEmpty() && it.length <= max && it.none { c -> c.isISOControl() || Character.getType(c) == Character.FORMAT.toInt() }
+    } ?: throw IllegalArgumentException()
+    private fun ident(v:Any?):String = text(v,80).also { require(it.matches(Regex("[A-Za-z0-9_-]+"))) }
+    private fun int(v:Any?, min:Int, max:Int):Int = (v as? Number)?.let {
+        val n = it.toDouble(); n.toInt().takeIf { i -> i.toDouble() == n && i in min..max }
+    } ?: throw IllegalArgumentException()
+    private fun keys(j:JSONObject, allowed:Set<String>) { require(j.keys().asSequence().all { it in allowed }) }
+    @Synchronized fun submit(owner:String, payload:String):JSONObject {
+        require(payload.length in 2..16384)
+        val o = JSONObject(payload)
+        keys(o, setOf("requestId","title","width","height","regions","designId","parentRevisionId","reviewKey"))
+        val request = ident(o.get("requestId"))
+        val title = text(o.get("title"),80)
+        val width = int(o.get("width"),100,2048); val height = int(o.get("height"),100,4096)
+        val list = o.getJSONArray("regions"); require(list.length() in 1..32)
+        val regions = List(list.length()) { i ->
+            val r = list.getJSONObject(i); keys(r,setOf("id","x","y","width","height","label"))
+            val x = int(r.get("x"),0,width-1); val y = int(r.get("y"),0,height-1)
+            DesignRegion(ident(r.get("id")),x,y,int(r.get("width"),1,width-x),int(r.get("height"),1,height-y),text(r.get("label"),120))
+        }
+        require(regions.map { it.id }.toSet().size == regions.size)
+        val existing = entries.firstOrNull { it.owner == owner && it.requestId == request }
+        if (existing != null) { require(existing.payload == payload); return JSONObject().put("ok",true).put("duplicate",true).put("designId",existing.draft.id)
+                .put("revisionId",existing.draft.revisionId).put("receipt_only",true) }
+        val revision = o.has("designId") || o.has("parentRevisionId") || o.has("reviewKey")
+        val parent = if (revision) {
+            val id = ident(o.get("designId")); val prev = ident(o.get("parentRevisionId")); val key = ident(o.get("reviewKey"))
+            entries.firstOrNull { it.draft.id == id }?.also {
+                require(it.owner == owner && it.key == key && it.draft.revisionId == prev && it.draft.version < 5)
+            } ?: throw IllegalArgumentException()
+        } else null
+        require(entries.size < 50 && (parent != null || entries.map { it.draft.id }.toSet().size < 10))
+        val entry = Entry(owner,parent?.key ?: UUID.randomUUID().toString(),request,payload,
+            DesignDraft(parent?.draft?.id ?: "design-${UUID.randomUUID()}",UUID.randomUUID().toString(),
+                (parent?.draft?.version ?: 0)+1,title,width,height,regions))
+        entries = listOf(entry) + entries; publish(); return output(entry,true)
+    }
+    @Synchronized fun review(owner:String,id:String,revision:String,key:String):JSONObject? =
+        entries.firstOrNull { it.owner == owner && it.key == key && it.draft.id == id && it.draft.revisionId == revision }?.let { output(it,false) }
+
+    @Synchronized fun respond(id:String, revision:String, decision:String, regionId:String?, text:String):Boolean {
+        if (decision !in setOf("DESIGN_APPROVED","NEEDS_CHANGES","REJECTED") || text.length > 500) return false
+        val idx = entries.indexOfFirst { it.draft.id == id && it.draft.revisionId == revision }; if (idx < 0) return false
+        val e = entries[idx]
+        if (e.draft.feedback != null || (regionId != null && e.draft.regions.none { it.id == regionId })) return false
+        entries = entries.toMutableList().apply { set(idx,e.copy(draft=e.draft.copy(feedback=DesignFeedback(decision,regionId,text.trim())))) }
+        publish(); return true
+    }
+    private fun output(e:Entry, includeKey:Boolean):JSONObject = JSONObject().apply {
+        val d=e.draft; put("ok",true); put("designId",d.id); put("revisionId",d.revisionId); put("version",d.version)
+        put("status",d.feedback?.decision ?: "PENDING"); put("receipt_only",true); put("retention","process_only")
+        if(includeKey) put("reviewKey",e.key)
+        d.feedback?.let { put("feedback", JSONObject().put("decision",it.decision).put("regionId",it.regionId ?: JSONObject.NULL).put("text",it.text)) }
+    }
+}
+
+internal object DesignInbox {
+    private val store = DesignStore()
+    val inbox = store.inbox
+    fun submit(owner:String,payload:String) = store.submit(owner,payload)
+    fun review(owner:String,id:String,revision:String,key:String) = store.review(owner,id,revision,key)
+    fun respond(id:String,revisionId:String,decision:String,regionId:String?,text:String) = store.respond(id,revisionId,decision,regionId,text)
+}

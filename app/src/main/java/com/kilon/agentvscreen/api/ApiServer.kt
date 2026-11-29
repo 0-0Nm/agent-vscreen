@@ -235,10 +235,10 @@ class ApiServer(private val ctx: Context) {
         val headers = HashMap<String, String>()
         for (l in lines.drop(1)) { val i = l.indexOf(':'); if (i > 0) headers[l.substring(0, i).trim().lowercase()] = l.substring(i + 1).trim() }
         val len = headers["content-length"]?.toIntOrNull() ?: 0
-        if (len > 4_000_000) return null
+        if (len < 0 || len > (if (parts[1].substringBefore('?') == "/v1/designs") 65536 else 4_000_000)) return null
         val body = ByteArray(len)
         var off = 0
-        while (off < len) { val n = inp.read(body, off, len - off); if (n < 0) break; off += n }
+        while (off < len) { val n = inp.read(body, off, len - off); if (n < 0) return null; off += n }
         val target = parts[1]
         val path = target.substringBefore('?')
         val query = parseForm(target.substringAfter('?', ""))
@@ -285,6 +285,10 @@ class ApiServer(private val ctx: Context) {
         lastClient = r.headers["user-agent"]?.take(60)
         lastCaller = r.caller
         return when {
+            r.path == "/v1/designs" -> if (r.method == "POST") {
+                val res = designCommand(listOf("design-submit", r.bodyText), sessionOf(r))
+                Resp.json(JSONObject(res.output), if (res.exitCode == 0) 200 else 400)
+            } else Resp.err(405, "METHOD", "POST")
             r.path == "/v1/run" -> if (r.method == "POST") run(r) else Resp.err(405, "METHOD", "POST")
             r.path.startsWith("/v1/shot/") -> shot(r.path.removePrefix("/v1/shot/"))
             r.path == "/v1/events" -> events(r)
@@ -311,6 +315,8 @@ class ApiServer(private val ctx: Context) {
 
     /** Run one command for [session]: the caller's turn is open while it runs and for the quiet window after. */
     fun exec(argv: List<String>, session: String): NativeOffloadResult {
+        if (argv.firstOrNull() in setOf("design-submit", "design-review")) return designCommand(argv, session)
+        if (argv == listOf("help", "design")) return NativeOffloadResult(0, DESIGN_HELP + "\n")
         val fresh = AgentLedger.call()
         // 1.1.6: two words that need no screen. `guide` = the short usage; `remembered <where>` = the agent reports
         // where it saved its note (the app shows it to the user).
@@ -353,8 +359,8 @@ class ApiServer(private val ctx: Context) {
         }
         val session = sessionOf(r, json)
         val res = exec(argv, session)
-        val shots = ShotStore.refs(res.output)
-        val textWithUrls = ShotStore.IN_TEXT.replace(res.output) { shotUrl(it.groupValues[1], r) }
+        val shots = if (argv.firstOrNull() in setOf("design-submit", "design-review")) emptyList() else ShotStore.refs(res.output)
+        val textWithUrls = if (shots.isEmpty()) res.output else ShotStore.IN_TEXT.replace(res.output) { shotUrl(it.groupValues[1], r) }
         // 1.1: a command whose output is JSON (status, --json) is also given parsed as `data`, and its own "ok": false
         // makes the exit non-zero; an error's code is given as `code` — callers never parse text to know the outcome.
         val data = textWithUrls.trim().takeIf { it.startsWith("{") }?.let { runCatching { JSONObject(it) }.getOrNull() }
