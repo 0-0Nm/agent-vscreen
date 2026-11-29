@@ -10,11 +10,11 @@ android {
     namespace = "com.kilon.agentvscreen"
     compileSdk = 36
     defaultConfig {
-        applicationId = "com.kilon.agentvscreen.lab"
+        applicationId = "com.kilon.agentvscreen.reviewmirror"
         minSdk = 30
         targetSdk = 35
         versionCode = 24
-        versionName = "1.1.6-atvsx.16"
+        versionName = "1.1.6-atvsx.16-review"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
     // Release signing is read from keystore.properties (not committed). See keystore.properties.example.
