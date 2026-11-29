@@ -7,12 +7,23 @@ import org.json.JSONObject
 
 internal data class DesignRegion(val id:String, val x:Int, val y:Int, val width:Int, val height:Int, val label:String)
 internal data class DesignFeedback(val decision:String, val regionId:String?, val text:String)
+internal class DesignImage(val width:Int, val height:Int, val jpeg:ByteArray)
+internal class DesignCaptureUnavailable : IllegalArgumentException()
 internal data class DesignDraft(val id:String, val revisionId:String, val version:Int, val title:String,
-    val width:Int, val height:Int, val regions:List<DesignRegion>, val feedback:DesignFeedback? = null)
+    val width:Int, val height:Int, val regions:List<DesignRegion>, val image:DesignImage, val feedback:DesignFeedback? = null)
 
 /** Bounded process-local store; no live display access, file paths, scripts or image fetches. */
-internal class DesignStore {
+internal class DesignStore(private val now:() -> Long = { System.nanoTime()/1_000_000 }) {
+    private data class Capture(val owner:String,val created:Long,val image:DesignImage)
+    private val captures = linkedMapOf<String,Capture>()
+    @Synchronized fun retain(owner:String,image:DesignImage):String {
+        require(image.width in 100..4096 && image.height in 100..4096 && image.jpeg.size in 1..524288)
+        while (captures.size >= 4) captures.remove(captures.keys.first())
+        return UUID.randomUUID().toString().also { captures[it]=Capture(owner,now(),image) }
+    }
     private data class Entry(val owner:String, val key:String, val requestId:String, val payload:String, val draft:DesignDraft)
+    @Synchronized fun imageFor(owner:String,id:String):DesignImage? =
+        captures[id]?.takeIf { it.owner == owner && now()-it.created in 0L until 300_000L }?.image
     private var entries = listOf<Entry>()
     private val state = MutableStateFlow<List<DesignDraft>>(emptyList())
     val inbox = state.asStateFlow()
@@ -28,10 +39,11 @@ internal class DesignStore {
     @Synchronized fun submit(owner:String, payload:String):JSONObject {
         require(payload.length in 2..16384)
         val o = JSONObject(payload)
-        keys(o, setOf("requestId","title","width","height","regions","designId","parentRevisionId","reviewKey"))
+        keys(o, setOf("requestId","title","width","height","regions","designId","parentRevisionId","reviewKey","captureId"))
         val request = ident(o.get("requestId"))
         val title = text(o.get("title"),80)
-        val width = int(o.get("width"),100,2048); val height = int(o.get("height"),100,4096)
+        val captureId = ident(o.opt("captureId"))
+        val width = int(o.get("width"),100,4096); val height = int(o.get("height"),100,4096)
         val list = o.getJSONArray("regions"); require(list.length() in 1..32)
         val regions = List(list.length()) { i ->
             val r = list.getJSONObject(i); keys(r,setOf("id","x","y","width","height","label"))
@@ -42,6 +54,9 @@ internal class DesignStore {
         val existing = entries.firstOrNull { it.owner == owner && it.requestId == request }
         if (existing != null) { require(existing.payload == payload); return JSONObject().put("ok",true).put("duplicate",true).put("designId",existing.draft.id)
                 .put("revisionId",existing.draft.revisionId).put("receipt_only",true) }
+        val image = imageFor(owner,captureId)
+            ?: throw DesignCaptureUnavailable()
+        require(image.width == width && image.height == height)
         val revision = o.has("designId") || o.has("parentRevisionId") || o.has("reviewKey")
         val parent = if (revision) {
             val id = ident(o.get("designId")); val prev = ident(o.get("parentRevisionId")); val key = ident(o.get("reviewKey"))
@@ -52,7 +67,7 @@ internal class DesignStore {
         require(entries.size < 50 && (parent != null || entries.map { it.draft.id }.toSet().size < 10))
         val entry = Entry(owner,parent?.key ?: UUID.randomUUID().toString(),request,payload,
             DesignDraft(parent?.draft?.id ?: "design-${UUID.randomUUID()}",UUID.randomUUID().toString(),
-                (parent?.draft?.version ?: 0)+1,title,width,height,regions))
+                (parent?.draft?.version ?: 0)+1,title,width,height,regions,image))
         entries = listOf(entry) + entries; publish(); return output(entry,true)
     }
     @Synchronized fun review(owner:String,id:String,revision:String,key:String):JSONObject? =
@@ -77,6 +92,8 @@ internal class DesignStore {
 internal object DesignInbox {
     private val store = DesignStore()
     val inbox = store.inbox
+    fun retain(owner:String,image:DesignImage) = store.retain(owner,image)
+    fun imageFor(owner:String,id:String) = store.imageFor(owner,id)
     fun submit(owner:String,payload:String) = store.submit(owner,payload)
     fun review(owner:String,id:String,revision:String,key:String) = store.review(owner,id,revision,key)
     fun respond(id:String,revisionId:String,decision:String,regionId:String?,text:String) = store.respond(id,revisionId,decision,regionId,text)

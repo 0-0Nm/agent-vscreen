@@ -147,8 +147,16 @@ internal fun DesignReviewPanel(onClose: () -> Unit, canRespond: () -> Boolean) {
                 ) {
                     selectedDraft?.let { draft ->
                         DraftHeader(draft)
+                        Text("固定副屏截图 · 点框只选中标注，不操作原应用", style = MaterialTheme.typography.bodySmall)
+                        val jpeg = draft.image.jpeg
+                        val bitmap = remember(draft.revisionId) { android.graphics.BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) }
+                        if (bitmap == null) {
+                            Text("底图无法读取，请让 AI 在稳定页面重新采集并发稿。", color = MaterialTheme.colorScheme.error)
+                            return@let
+                        }
                         ReviewCanvas(
                             draft = draft,
+                            bitmap = bitmap,
                             selectedRegionId = selectedRegionId,
                             onSelectRegion = ::selectRegion,
                             modifier = Modifier
@@ -250,6 +258,7 @@ private fun DraftHeader(draft: DesignDraft) {
 @Composable
 private fun ReviewCanvas(
     draft: DesignDraft,
+    bitmap: android.graphics.Bitmap,
     selectedRegionId: String?,
     onSelectRegion: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -275,19 +284,9 @@ private fun ReviewCanvas(
                         }
                     },
             ) {
-                drawRoundRect(
-                    color = Color(0xFF1C2A36),
-                    topLeft = Offset(transform.left, transform.top),
-                    size = androidx.compose.ui.geometry.Size(transform.width, transform.height),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(14f, 14f),
-                )
-                drawRoundRect(
-                    color = Color(0xFF536878),
-                    topLeft = Offset(transform.left, transform.top),
-                    size = androidx.compose.ui.geometry.Size(transform.width, transform.height),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(14f, 14f),
-                    style = Stroke(width = 1.5f),
-                )
+                drawContext.canvas.nativeCanvas.drawBitmap(bitmap, null,
+                    android.graphics.RectF(transform.left, transform.top, transform.left + transform.width, transform.top + transform.height),
+                    android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
                 draft.regions.forEachIndexed { index, region ->
                     val rect = transform.rect(region.x, region.y, region.width, region.height)
                     val selected = region.id == selectedRegionId
@@ -302,14 +301,17 @@ private fun ReviewCanvas(
                         size = rect.size,
                         style = Stroke(width = if (selected) 3f else 1.5f),
                     )
-                    val label = "${index + 1}  ${region.label}"
+                    val label = "${index + 1}"
                     drawContext.canvas.nativeCanvas.apply {
                         val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
                             color = if (selected) 0xFFFFE8A8.toInt() else 0xFFE1FFF0.toInt()
                             textSize = 12.sp.toPx()
                             typeface = android.graphics.Typeface.DEFAULT_BOLD
                         }
-                        drawText(label, rect.left + 5f, (rect.top + 16f).coerceAtMost(rect.bottom - 4f), paint)
+                        save()
+                        clipRect(rect.left, rect.top, rect.right, rect.bottom)
+                        drawText(label, rect.left + 4f, rect.top - paint.ascent(), paint)
+                        restore()
                     }
                 }
             }

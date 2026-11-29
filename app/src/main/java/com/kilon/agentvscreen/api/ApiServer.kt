@@ -315,7 +315,7 @@ class ApiServer(private val ctx: Context) {
 
     /** Run one command for [session]: the caller's turn is open while it runs and for the quiet window after. */
     fun exec(argv: List<String>, session: String): NativeOffloadResult {
-        if (argv.firstOrNull() in setOf("design-submit", "design-review")) return designCommand(argv, session)
+        if (argv.firstOrNull() in setOf("design-capture", "design-submit", "design-review")) return designCommand(argv, session)
         if (argv == listOf("help", "design")) return NativeOffloadResult(0, DESIGN_HELP + "\n")
         val fresh = AgentLedger.call()
         // 1.1.6: two words that need no screen. `guide` = the short usage; `remembered <where>` = the agent reports
@@ -359,7 +359,7 @@ class ApiServer(private val ctx: Context) {
         }
         val session = sessionOf(r, json)
         val res = exec(argv, session)
-        val shots = if (argv.firstOrNull() in setOf("design-submit", "design-review")) emptyList() else ShotStore.refs(res.output)
+        val shots = if (argv.firstOrNull() in setOf("design-capture", "design-submit", "design-review")) emptyList() else ShotStore.refs(res.output)
         val textWithUrls = if (shots.isEmpty()) res.output else ShotStore.IN_TEXT.replace(res.output) { shotUrl(it.groupValues[1], r) }
         // 1.1: a command whose output is JSON (status, --json) is also given parsed as `data`, and its own "ok": false
         // makes the exit non-zero; an error's code is given as `code` — callers never parse text to know the outcome.

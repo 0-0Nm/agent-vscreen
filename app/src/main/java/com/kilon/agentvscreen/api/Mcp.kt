@@ -67,10 +67,17 @@ internal object Mcp {
                 val argv = ApiServer.splitCommand(cmd)
                 val session = server.sessionOf(r, a)
                 val res = server.exec(argv, session)
-                val shots = if (argv.firstOrNull() in setOf("design-submit", "design-review")) emptyList() else ShotStore.refs(res.output)
+                val shots = if (argv.firstOrNull() in setOf("design-capture", "design-submit", "design-review")) emptyList() else ShotStore.refs(res.output)
                 var text = res.output
                 shots.forEachIndexed { i, n -> text = text.replace(ShotStore.REF + n, "[图${i + 1}，见附图]") }
                 val content = JSONArray().put(JSONObject().put("type", "text").put("text", text))
+                if (res.exitCode == 0 && argv.firstOrNull() == "design-capture") {
+                    val captureId = JSONObject(res.output).getString("captureId")
+                    DesignInbox.imageFor(session,captureId)?.let { image ->
+                        content.put(JSONObject().put("type","image").put("mimeType","image/jpeg")
+                            .put("data",Base64.encodeToString(image.jpeg,Base64.NO_WRAP)))
+                    }
+                }
                 for (n in shots.take(4)) {
                     val f = ShotStore.file(server.ctxFiles(), n) ?: continue
                     content.put(JSONObject().put("type", "image").put("mimeType", "image/jpeg")
