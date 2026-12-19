@@ -47,10 +47,7 @@ private val A11Y_SERVICE = "com.kilon.agentvscreen.host.VScreenAccessibilityServ
 // ── status / state ────────────────────────────────────────────────────
 
 internal fun VScreenOffloadHandler.status(sid: String?, args: OffloadArgs): NativeOffloadResult {
-    // After a Minis restart the screen may still live in the Shizuku service: adopt it now.
-    if (sid != null && BackgroundOperation.state.value.let { it.enabled && it.displayId == null && !it.needsExplicitReconnect }) {
-        runCatching { BackgroundOperation.acquire(sid, create = false) }
-    }
+    // Status must not acquire the display or renew a turn.
     val t0 = SystemClock.elapsedRealtime()
     // Right after the app starts the system may still be binding the accessibility service: wait for it once
     // (not once per field: with accessibility off that cost seconds on every status).
@@ -66,6 +63,16 @@ internal fun VScreenOffloadHandler.status(sid: String?, args: OffloadArgs): Nati
         .put("needs_explicit_reconnect", s.needsExplicitReconnect)
         .put("display_id", s.displayId ?: JSONObject.NULL)
         .put("generation", s.generation)
+        .put("handover_state", when {
+            s.displayId == null -> "no_display"
+            s.userStopped -> "stopped"
+            s.takeoverSessionId != null -> "human_control"
+            BackgroundOperation.manuallyOpened() -> "manual"
+            s.ownerSessionId == sid -> "owned"
+            BackgroundOperation.holding() > 0 || s.operating || BackgroundOperation.isTaskActive(s.ownerSessionId) -> "busy"
+            BackgroundOperation.queueCount()>0 -> "check_queue"
+            else -> "idle"
+        })
         .put("owned_by_this_session", s.ownerSessionId != null && s.ownerSessionId == sid)
         .put("privilege", s.privilege.name)
         .put("needs_adb", false)
@@ -150,9 +157,14 @@ internal fun VScreenOffloadHandler.status(sid: String?, args: OffloadArgs): Nati
     } else if (s.displayId == null) {
         data.put("resume_hint", "当前没有副屏，这是正常的：直接 launch <应用名或包名> 就会自动建屏。不需要 adb 或无线调试，不要去配置它们")
     } else if (s.ownerSessionId != sid) {
-        data.put("resume_hint", if (s.idle || s.ownerSessionId == null || !BackgroundOperation.isTaskActive(s.ownerSessionId))
-            "副屏 ${s.displayId} 是上一轮留下的（空闲中）：act / launch 会直接接手它，页面保留"
-        else "副屏 ${s.displayId} 正被另一个会话的任务使用，等它结束后再操作")
+        data.put("resume_hint", when (data.optString("handover_state")) {
+            "manual" -> "手动副屏仍在使用，请用户先点保留页面并交给 AI"
+            "stopped" -> "先由用户允许继续"
+            "human_control" -> "用户正在接管，等用户交还"
+            "check_queue" -> "请用 queue status 查看排队与预约状态"
+            "idle" -> "已让出，请用 claim 或空 act 接手原页面，再用 layout / dump"
+            else -> "发 queue request 排队，原会话 done 后用 claim；操作或盯守中请等待"
+        })
     }
     data.put("capabilities", capabilities(d))
     runCatching {

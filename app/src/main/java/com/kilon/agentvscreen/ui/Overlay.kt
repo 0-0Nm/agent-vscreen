@@ -880,7 +880,7 @@ internal fun OverlayContent(fixed: BackgroundOperation.State? = null, picture: (
 
             // Stopped: say what that means right on the window.
             if (mode == Mode.STOPPED) {
-                Text("已停止 AI：它的操作会被拒绝，点“交还 AI”或通知里的“允许继续”放开", color = Color.White, fontSize = (10 * k).sp, lineHeight = (13 * k).sp,
+                Text("已停止 AI：它的操作会被拒绝，点“允许继续”解除停止", color = Color.White, fontSize = (10 * k).sp, lineHeight = (13 * k).sp,
                     modifier = Modifier.align(Alignment.Center).padding(horizontal = (12 * k).dp).clip(RoundedCornerShape(10.dp)).background(Color(0xDD7F1D1D)).padding(horizontal = 8.dp, vertical = 5.dp))
             }
 
@@ -888,13 +888,13 @@ internal fun OverlayContent(fixed: BackgroundOperation.State? = null, picture: (
             if (mode == Mode.TAKEOVER || mode == Mode.STOPPED) {
                 Row(
                     Modifier.align(Alignment.BottomCenter).padding(bottom = (10 * k).dp).control("handback")
-                        .clip(RoundedCornerShape(50)).background(Palette.takeover).clickable { BackgroundOperation.userResume() }
+                        .clip(RoundedCornerShape(50)).background(Palette.takeover).clickable { BackgroundOperation.handBackFromUi(s) }
                         .padding(horizontal = (12 * k).dp, vertical = (6 * k).dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(Icons.Filled.SmartToy, null, tint = Color(0xFF052E1C), modifier = Modifier.size((14 * k).dp))
                     Spacer(Modifier.width((4 * k).dp))
-                    Text("交还 AI", color = Color(0xFF052E1C), fontSize = (12 * k).sp, fontWeight = FontWeight.SemiBold)
+                    Text(if (mode == Mode.STOPPED) "允许继续" else if (BackgroundOperation.manuallyOpened()) "让给 AI" else "交还 AI", color = Color(0xFF052E1C), fontSize = (12 * k).sp, fontWeight = FontWeight.SemiBold)
                 }
             }
 

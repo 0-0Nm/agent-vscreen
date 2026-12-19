@@ -119,6 +119,76 @@ object BackgroundOperation {
     private val lock = Any()
     @Volatile private var display: VScreenDisplay? = null
 
+    private val relay = DisplayRelay { SystemClock.elapsedRealtime() }
+    private fun syncRelay() {
+        val s = _state.value
+        val valid = display?.takeUnless { it.released }
+        val available = ManualDisplayPolicy.canOffer(valid != null && valid.displayId==s.displayId && valid.generation==s.generation,
+            s.userStopped, s.takeoverSessionId!=null, holds>0 || inspectorViewing(), s.operating,
+            s.idle && !tasks.containsKey(s.ownerSessionId))
+        relay.sync(valid?.displayId, s.generation, available)
+        // Detach the former owner so a new turn cannot renew its lease ahead of the queue.
+        if (available && relay.reserved() != null && s.ownerSessionId != null) {
+            _state.update { it.copy(ownerSessionId = null, agentTitle = null) }
+        }
+    }
+    internal fun queueCount(): Int = synchronized(lock) { syncRelay(); relay.count() }
+    internal fun queueHint(): String = synchronized(lock) {
+        syncRelay()
+        when {
+            relay.count()==0 -> ""
+            relay.reserved()!=null -> "已为队首保留 ${relay.remaining()} 秒 · ${relay.count()} 个会话"
+            relay.etaLeft()>0 -> "${relay.count()} 个会话等待 · 预计 ${relay.etaLeft()} 秒"
+            else -> "${relay.count()} 个会话等待 · 自动排队"
+        }
+    }
+    internal fun relayCommand(sid:String, args:List<String>): org.json.JSONObject = synchronized(lock) {
+        syncRelay()
+        val s = _state.value
+        val own = s.ownerSessionId == sid && !s.idle && !manuallyOpened()
+        val verb = args.firstOrNull() ?: "status"
+        fun note(from:Int) = args.drop(from).joinToString(" ").take(100).filterNot { it.isISOControl() }.replace("vscreen-shot:", "[ref]")
+        fun err(code:String) = org.json.JSONObject().put("ok",false).put("code",code)
+        when(verb){
+            "request" -> {
+                if(s.displayId==null) return@synchronized err("NO_DISPLAY")
+                if(s.userStopped) return@synchronized err("USER_STOPPED")
+                if(!own && !relay.request(sid,note(1))) return@synchronized err("QUEUE_FULL")
+            }
+            "eta" -> {
+                val n=args.getOrNull(1)?.toIntOrNull() ?: 0
+                if(!own || s.userStopped || s.takeoverSessionId!=null) return@synchronized err("NOT_OWNER")
+                if(n !in 1..900 || relay.count()==0) return@synchronized err("NEED_QUEUE_AND_1_TO_900_SECONDS")
+                relay.eta(n,note(2))
+            }
+            "cancel" -> relay.cancel(sid)
+            "status" -> Unit
+            else -> return@synchronized err("USE_QUEUE_REQUEST_STATUS_ETA_CANCEL")
+        }
+        syncRelay()
+        val pos=relay.position(sid)
+        val state=when {
+            s.displayId==null -> "no_display"
+            s.userStopped -> "stopped"
+            s.takeoverSessionId!=null || manuallyOpened() -> "human_control"
+            holds>0 || s.operating || inspectorViewing() -> "busy"
+            own -> "owned"
+            relay.reserved()==sid -> "ready"
+            pos>0 -> "queued"
+            relay.reserved()!=null -> "reserved"
+            s.idle -> "idle"
+            else -> "busy"
+        }
+        org.json.JSONObject().put("ok",true).put("state",state).put("waiting",relay.count())
+            .put("position",pos).put("etaSeconds",relay.etaLeft()).put("reservedSeconds",relay.remaining())
+            .put("generation",s.generation).put("displayId",s.displayId ?: org.json.JSONObject.NULL)
+            .also { obj ->
+                if(own) relay.head()?.let { obj.put("firstRequest",it.id).put("untrustedNote",it.note) }
+                if(pos==1)obj.put("untrustedReply",relay.reply())
+                if(state=="ready") obj.put("next","claim")
+            }
+    }
+
     /** Per-session task bookkeeping (re-read gate). */
     private class TaskInfo(
         val sessionId: String,
@@ -605,13 +675,35 @@ object BackgroundOperation {
         releaseScreen("用户关闭了手动副屏")
     }
     /** Keep its page but let a subsequent explicit agent request acquire the idle screen. Stop remains stopped. */
-    internal fun yieldManualDisplay() = synchronized(inspectorUseLock) {
+    internal fun handBackFromUi(expected: State) {
+        synchronized(lock) {
+            val s = _state.value
+            if (s.displayId == null || s.displayId != expected.displayId || s.generation != expected.generation ||
+                s.ownerSessionId != expected.ownerSessionId || s.userStopped != expected.userStopped ||
+                s.takeoverSessionId != expected.takeoverSessionId) return
+            if (!manuallyOpened() || s.userStopped) { userResume(); return }
+            if (holds > 0 || tasks.containsKey(MANUAL_DISPLAY_OWNER)) return
+            val ticket = manualView ?: return
+            if (!isInspectorViewValid(ticket)) return
+            _state.update { it.copy(takeoverSessionId = null) }
+            retireManual(ticket)
+        }
+    }
+
+    private fun retireManual(ticket: InspectorViewTicket) {
+        manualView = null
+        endInspectorView(ticket)
+        _state.update { it.copy(idle = true, agentTitle = null, note = "已让出 · 等待下一位 AI 执行 claim") }
+        syncRelay()
+        scheduleIdleRelease(); scheduleIdlePark()
+    }
+
+    internal fun yieldManualDisplay(expected: State) = synchronized(inspectorUseLock) {
         synchronized(lock) {
             val ticket = manualTicketForManagement()
-            manualView = null
-            endInspectorView(ticket)
-            _state.update { it.copy(idle = true, note = "页面已保留，等待 AI 下一次明确接手；停止状态不变") }
-            scheduleIdleRelease(); scheduleIdlePark()
+            if (ticket.displayId != expected.displayId || ticket.generation != expected.generation)
+                throw ActionError("STALE_SCREEN", "副屏已变化，请刷新后再交接")
+            retireManual(ticket)
         }
     }
 
@@ -651,6 +743,8 @@ object BackgroundOperation {
         val d = synchronized(lock) {
             val cur = display ?: return
             val owner = _state.value.ownerSessionId
+            if (onlyIfIdle && relay.reserved()!=null && relay.remaining()>0) { mainHandler.post { scheduleIdleRelease() }; return }
+            if (onlyIfIdle && _state.value.takeoverSessionId != null) { mainHandler.post { scheduleIdleRelease() };return }
             if (onlyIfIdle && (!_state.value.idle || holds > 0 || (owner != null && tasks.containsKey(owner)) || inspectorViews.active(cur.displayId, cur.generation, owner))) return
             inspectorViews.clear()
             manualView = null
@@ -677,6 +771,7 @@ object BackgroundOperation {
     // ── task lifecycle (driven by ChatViewModel's isStreaming edge) ────────
 
     fun onTaskStarted(sessionId: String) {
+        synchronized(lock) {
         if (sessionId.isEmpty()) return
         if (_state.value.ownerSessionId == sessionId) {
             cancelIdleRelease(); mainHandler.removeCallbacks(idlePark); _state.update { it.copy(idle = false) }
@@ -685,6 +780,7 @@ object BackgroundOperation {
         synchronized(lock) {
             tasks[sessionId] = TaskInfo(sessionId)
             turns.add(sessionId)
+        }
         }
         // A window the user hid during the previous turn comes back for the new one.
         if (_state.value.windowHidden) _state.update { it.copy(windowHidden = false) }
@@ -697,17 +793,22 @@ object BackgroundOperation {
      */
     fun onTaskFinished(sessionId: String) {
         if (sessionId.isEmpty()) return
-        synchronized(lock) { tasks.remove(sessionId); turns.remove(sessionId) }
+        synchronized(lock) {
+        if (com.kilon.agentvscreen.api.Turns.sessions().contains(sessionId)) return
+        tasks.remove(sessionId); turns.remove(sessionId)
         // A finger the agent left down (run … --keep without a release) never outlives the turn.
         if (_state.value.ownerSessionId == sessionId) display?.let { d ->
             Thread { runCatching { VScreenShell.finger(d.displayId, "cancel", 0, -1, -1) } }.apply { isDaemon = true }.start()
         }
         if (_state.value.ownerSessionId == sessionId && display != null) {
-            // A user takeover ends with the turn: nobody is holding the screen any more.
-            _state.update { it.copy(takeoverSessionId = null, operating = false, idle = true, agentTitle = null, note = "本轮结束，副屏保留 ${IDLE_TTL_MS / 60_000} 分钟") }
+            // An agent deadline must not release a human takeover.
+            _state.update { it.copy(operating = false, idle = true, agentTitle = null, note = "本轮结束，副屏保留 ${IDLE_TTL_MS / 60_000} 分钟") }
+            syncRelay()
             scheduleIdleRelease()
             scheduleIdlePark()
         }
+    }
+
     }
 
     /** `vscreen release`: destroy the screen now (connection kept). */
@@ -829,7 +930,7 @@ object BackgroundOperation {
         val s = _state.value
         val d = display
         if (!s.enabled || s.connection != Connection.READY || s.ownerSessionId != sid || d == null || d.released || d.parked)
-            throw ActionError("NO_OWNED_SCREEN", "严格只读拒绝：没有当前会话已持有的活动副屏；不会连接、接管、唤醒或读取主屏")
+            throw ActionError("NO_OWNED_SCREEN", "严格只读拒绝：没有当前会话已持有的活动副屏；不会连接、接管、唤醒或读取主屏。若用户或原会话已让出，请先使用 claim 查看原页面")
         return d
     }
 
@@ -839,20 +940,25 @@ object BackgroundOperation {
         requireDisplayConnection(explicitLocal = false)
         synchronized(lock) {
             val cur = display
+            syncRelay()
             val s = _state.value
             if (cur != null && !cur.released) {
+                val reserved = relay.reserved()
+                if (reserved != null && reserved != sid) throw ActionError("RESERVED", "正在为队首保留；queue request 加入等待，queue status 查进度")
                 if (manuallyOpened()) throw ActionError("BUSY", "用户正在手动使用副屏；请用户在 ATVSX 点击“保留页面并交给 AI”后再接手")
                 if (s.takeoverSessionId != null && s.ownerSessionId != sid) throw busy(s.ownerSessionId)
-                if (s.ownerSessionId == sid) {
+                if (s.ownerSessionId == sid && reserved == null) {
                     cancelIdleRelease()
                     if (s.idle) _state.update { it.copy(idle = false) }
                     return cur
                 }
                 val ownerBusy = s.ownerSessionId != null && s.ownerSessionId != sid && tasks.containsKey(s.ownerSessionId)
-                if (ownerBusy) throw busy(s.ownerSessionId)
+                if (ownerBusy || holds > 0 || inspectorViewing() || s.operating || !s.idle) throw busy(s.ownerSessionId)
+                if (s.userStopped) throw ActionError("USER_STOPPED", userStoppedMessage())
                 // The other session's screen is only idling (or its owner is gone): take it over
                 // as it is, page included. Never build a second screen next to it.
                 cancelIdleRelease()
+                relay.acquired(sid)
                 val prev = s.ownerSessionId
                 if (!tasks.containsKey(sid)) tasks[sid] = TaskInfo(sid)
                 _state.update {
@@ -1045,7 +1151,7 @@ object BackgroundOperation {
     /** 1.1: BUSY says who owns the screen, when it will be free by itself, and how the owner frees it now. */
     private fun busy(owner: String?): ActionError = ActionError("BUSY",
         "副屏现在归会话“${owner ?: "?"}”" + (owner?.let { describeOwner(it) } ?: "") +
-            "。要现在接手：在那个会话执行 vscreen done（结束它这一轮，页面留着给你接手）或 vscreen release（关掉副屏）")
+            "。要现在接手：queue request 说明用途，原会话 done 后用 queue status 查预约，ready 时 claim")
 
     fun mainMetrics(): Triple<Int, Int, Int>? = appContext?.let { mainScreenMetrics(it) }
 
@@ -1061,7 +1167,8 @@ object BackgroundOperation {
         val sid = sessionId?.takeIf { it.isNotEmpty() } ?: throw ActionError("NO_SESSION", "没有会话（请求头 X-VScreen-Session）")
         synchronized(lock) {
             val s = _state.value
-            if (display != null && s.ownerSessionId != null && s.ownerSessionId != sid && tasks.containsKey(s.ownerSessionId))
+            syncRelay()
+            if (display != null && (s.ownerSessionId != sid || relay.reserved()!=null))
                 throw busy(s.ownerSessionId)
         }
         releaseScreen(reason ?: if (landscape) "按横屏重建副屏（应用横屏运行，避免旋转导致画面溢出/拉伸）" else "按竖屏重建副屏")

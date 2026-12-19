@@ -76,7 +76,7 @@ internal object Mcp {
                     return result(id,JSONObject().put("content",parts).put("isError",reply.error))
                 }
                 val res = server.exec(argv, session)
-                val shots = if (argv.firstOrNull() in setOf("design-capture", "design-submit", "design-review")) emptyList() else ShotStore.refs(res.output)
+                val shots = if (argv.firstOrNull() in setOf("queue", "design-capture", "design-submit", "design-review")) emptyList() else ShotStore.refs(res.output)
                 var text = res.output
                 shots.forEachIndexed { i, n -> text = text.replace(ShotStore.REF + n, "[图${i + 1}，见附图]") }
                 val content = JSONArray().put(JSONObject().put("type", "text").put("text", text))

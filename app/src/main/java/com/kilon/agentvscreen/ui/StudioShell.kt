@@ -89,8 +89,12 @@ import com.kilon.agentvscreen.core.BackgroundOperation
     val manual=present && BackgroundOperation.manuallyOpened()
     val ink=Color(0xFF87ECD3)
     val mode=modeOf(s)
-    val show=remember(s.displayId,s.generation) { mutableStateOf(false) }
-    val label=when {s.userStopped -> "AI 已停止"; !present -> "副屏待命"; s.powerSaving -> "省电暂停"; manual -> "手动副屏"; else -> Palette.word(mode)}
+    val show=remember(s.displayId,s.generation,owner) { mutableStateOf(false) }
+    val waitHint by produceState("",s.displayId,s.generation) {
+        if (present) while(true){ value=BackgroundOperation.queueHint(); kotlinx.coroutines.delay(2000) }
+    }
+    val offered=present && !manual && s.idle && s.takeoverSessionId==null && BackgroundOperation.holding()==0 && !BackgroundOperation.isTaskActive(owner)
+    val label=when {s.userStopped -> "AI 已停止"; !present -> "副屏待命"; offered -> "等待 AI 接手"; s.powerSaving -> "省电暂停"; manual -> "手动副屏"; else -> Palette.word(mode)}
     Box(Modifier.fillMaxWidth().height(if(present && show.value) 310.dp else 210.dp).clip(RoundedCornerShape(24.dp)).background(Brush.radialGradient(listOf(Color(0xFF204149),Color(0xFF0E1922)))),contentAlignment=Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
             val unit=16.dp.toPx();var x=unit
@@ -113,10 +117,11 @@ import com.kilon.agentvscreen.core.BackgroundOperation
     }
     Column(verticalArrangement=Arrangement.spacedBy(4.dp)) {
         Text(label,fontWeight=FontWeight.Bold,fontSize=25.sp)
-        val detail=if(present) listOfNotNull(s.agentTitle,"${s.screenWidth} × ${s.screenHeight}",owner?.let{"会话 $it"}).joinToString("  ·  ") else "选择应用开始，或等待 AI 发起任务。"
+        if(waitHint.isNotEmpty()) Text(waitHint,fontSize=13.sp,color=MaterialTheme.colorScheme.primary)
+        val detail=if(present) listOfNotNull(s.agentTitle,"${s.screenWidth} × ${s.screenHeight}",when { manual -> "由你持有"; offered -> "页面已保留"; else -> owner?.let{"会话 $it"} }).joinToString("  ·  ") else "选择应用开始，或等待 AI 发起任务。"
         Text(detail,color=MaterialTheme.colorScheme.onSurfaceVariant,fontSize=13.sp)
     }
-    if(primaryDisplay && present && !manual && !s.userStopped) OutlinedButton(onClick={BackgroundOperation.userStop()}) { Text("停止 AI",color=MaterialTheme.colorScheme.error) }
+    if(primaryDisplay && present && !manual && !offered && !s.userStopped) OutlinedButton(onClick={BackgroundOperation.userStop()}) { Text("停止 AI",color=MaterialTheme.colorScheme.error) }
 }
 
 @Composable internal fun ReviewSummary(drafts:List<DesignDraft>,open:(String?)->Unit){

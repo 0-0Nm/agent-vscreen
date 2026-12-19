@@ -51,6 +51,7 @@ internal fun ManualDisplayControls(
     val state by BackgroundOperation.state.collectAsState()
     val manualOwn = BackgroundOperation.manuallyOpened()
     val hasDisplay = state.displayId != null
+    val available = state.idle && !manualOwn && state.takeoverSessionId == null && !state.userStopped && BackgroundOperation.holding() == 0 && !BackgroundOperation.isTaskActive(state.ownerSessionId)
     val aiOwnedDisplay = hasDisplay && !manualOwn
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -128,7 +129,12 @@ internal fun ManualDisplayControls(
             }
             aiOwnedDisplay -> {
                 Text(
-                    "AI 持有副屏，仅查看，不接管。",
+                    when {
+                        state.userStopped -> "AI 已停止。允许继续与交接是不同操作。"
+                        available -> "已让出 · 保留当前页面，等待会话接手。"
+                        state.takeoverSessionId != null -> "你正在接管，请先在全屏内交还。"
+                        else -> "全屏查看不会打断当前 AI。"
+                    },
                     fontSize = if (compact) MaterialTheme.typography.bodySmall.fontSize else MaterialTheme.typography.bodyMedium.fontSize,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -161,7 +167,7 @@ internal fun ManualDisplayControls(
                         ) { Text("全屏查看") }
                     }
                     if (manualOwn) {
-                        TextButton(onClick = { runIo(action = { BackgroundOperation.yieldManualDisplay() }, success = { _: Unit -> Toast.makeText(context, "页面已保留，等待 AI 明确接手；停止状态不变", Toast.LENGTH_SHORT).show() }) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                        TextButton(onClick = { runIo(action = { BackgroundOperation.yieldManualDisplay(state) }, success = { _: Unit -> Toast.makeText(context, "已让出，下一位 AI 请发送 claim；停止状态不变", Toast.LENGTH_SHORT).show() }) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                             Text("保留页面并交给 AI")
                         }
                         OutlinedButton(
@@ -182,7 +188,7 @@ internal fun ManualDisplayControls(
         }
         AlertDialog(
             onDismissRequest = { chooserOpen = false },
-            title = { Text("选择要在副屏打开的应用") },
+            title = { Text("选择副屏应用") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     error?.let { AtvsxLogDetails("打开应用失败", it) }

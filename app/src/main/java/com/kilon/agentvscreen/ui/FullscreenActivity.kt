@@ -288,9 +288,9 @@ class FullscreenActivity : ComponentActivity() {
                         Circle(Icons.Filled.Home, "桌面", Color(0x22FFFFFF)) { vscreenUserInput(session) { VScreenShell.key(it, "home") } }
                         Circle(Icons.Filled.Keyboard, "打字", if (typing) Palette.brandA else Color(0x22FFFFFF)) { typing = !typing }
                         Circle(Icons.AutoMirrored.Filled.KeyboardReturn, "回车", Color(0x22FFFFFF)) { vscreenUserInput(session) { VScreenShell.key(it, "enter") } }
-                        Pill("交还 AI", Icons.Filled.SmartToy, Palette.takeover, Color(0xFF052E1C)) { BackgroundOperation.userResume() }
+                        Pill(if (BackgroundOperation.manuallyOpened()) "让给 AI" else "交还 AI", Icons.Filled.SmartToy, Palette.takeover, Color(0xFF052E1C)) { BackgroundOperation.handBackFromUi(s) }
                     } else {
-                        if (mode == Mode.STOPPED) Pill("交还 AI", Icons.Filled.SmartToy, Palette.takeover, Color(0xFF052E1C)) { BackgroundOperation.userResume() }
+                        if (mode == Mode.STOPPED) Pill("允许继续", Icons.Filled.SmartToy, Palette.takeover, Color(0xFF052E1C)) { BackgroundOperation.userResume() }
                         Pill("接管", Icons.Filled.TouchApp, Color(0x22FFFFFF), Color.White) {
                             if (s.userStopped) BackgroundOperation.userResume()
                             BackgroundOperation.beginTakeover(session)

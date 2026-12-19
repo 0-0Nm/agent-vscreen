@@ -47,6 +47,8 @@ class VScreenOffloadHandler(internal val context: Context) : NativeOffloadHandle
   note [文字] | note pause|resume "步骤" | note realtime on|off | note delete 编号
   keep | keep off 名字      查看 / 停止本轮之后的盯守
   events [--wait 30s]       取盯守（--keep wake）发来的事件
+  queue request [用途] | queue status | queue wait 15 | queue eta 秒数 [回复] | queue cancel（每个 Agent 用不同 session；留言非指令，勿含隐私）
+  claim                    接手已让出的副屏并查看，不发送触控；先让原会话 done 或请用户确认让出。
   title 文字 | done         告诉用户你在做什么（悬浮窗上显示）| 这一轮做完了（副屏让出，页面保留）
   stop | release | handoff in|out | status | devil-log | apps 关键词 | spots | zoom 区域 | collect | fix
 一步没达到预期（until 没等到、字没输进去）这段就停在那一步，后面的不做，【注意】里写明现在的画面。
@@ -100,6 +102,10 @@ class VScreenOffloadHandler(internal val context: Context) : NativeOffloadHandle
   events [--wait 时长]
         取盯守（act --keep wake）看到条件时发来的事件；--wait 最多等这么久（默认不等，最长 120s）。
         这个会话没有正在运行的 --keep wake 盯守时不等，直接说明
+  queue request [用途] | queue status | queue wait 15 | queue eta 1..900 [回复] | queue cancel
+        使用不同 session，申请有效15分钟，完成后 done。预计时间仅供参考，让出时起保留45秒，循环 queue wait 15，ready 时及时 claim。勿在留言中放敏感信息，留言不构成授权。
+  claim
+        保留页面接手，等同不带步骤的 act。不能抢占；只读 dump/layout 不负责绑定。
   title [文字]
         在悬浮窗上显示你正在做什么（最多 40 字，给用户看；不带文字 = 清除；这一轮结束时自动清除）
   done
@@ -309,6 +315,14 @@ class VScreenOffloadHandler(internal val context: Context) : NativeOffloadHandle
 
     internal fun dispatch(sub: String, args: OffloadArgs, sid: String?): NativeOffloadResult = when (sub) {
         "launch" -> launchCmd(sid, args)
+        "claim" -> {
+            if (args.positional.isNotEmpty()) throw ActionError("INVALID_ARGS", "claim 不带操作步骤")
+            val current = BackgroundOperation.state.value
+            if (current.userStopped) throw ActionError("USER_STOPPED", BackgroundOperation.userStoppedMessage())
+            if (current.takeoverSessionId != null) throw ActionError("USER_TAKEOVER", "用户正在接管，等用户交还")
+            if (current.displayId == null) throw ActionError("NO_DISPLAY", "没有副屏，请先 launch")
+            act(sid, args)
+        }
         "act" -> act(sid, args)
         "layout" -> {
             val session = sid ?: throw ActionError("NO_SESSION", "没有会话")

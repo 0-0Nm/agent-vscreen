@@ -317,9 +317,36 @@ class ApiServer(private val ctx: Context) {
     /** Run one command for [session]: the caller's turn is open while it runs and for the quiet window after. */
     internal fun renderContext(): Context = ctx.applicationContext
 
+    private val relayWaitSlots = java.util.concurrent.Semaphore(8)
+    private fun queueReply(session:String,args:List<String>): JSONObject {
+        val op = com.kilon.agentvscreen.core.BackgroundOperation
+        if (args.firstOrNull()!="wait") return op.relayCommand(session,args)
+        val seconds=args.getOrNull(1)?.toIntOrNull() ?: if(args.size==1) 15 else 0
+        if(seconds !in 1..20 || args.size>2) return JSONObject().put("ok",false).put("code","WAIT_1_TO_20")
+        if(!relayWaitSlots.tryAcquire())return JSONObject().put("ok",false).put("code","WAIT_BUSY")
+        try {
+            val end=android.os.SystemClock.elapsedRealtime()+seconds*1000L
+            val initial=op.relayCommand(session,emptyList())
+            var current=initial
+            while(current.optInt("position")>0 && current.optString("state") in setOf("queued","busy")) {
+                val left=end-android.os.SystemClock.elapsedRealtime()
+                if(left<=0)return current.put("timedOut",true)
+                Thread.sleep(minOf(left,500L))
+                current=op.relayCommand(session,emptyList())
+                if(current.optString("untrustedReply")!=initial.optString("untrustedReply") || current.optInt("position")!=initial.optInt("position") || current.optLong("etaSeconds")>initial.optLong("etaSeconds"))break
+            }
+            return current
+        } finally { relayWaitSlots.release() }
+    }
+
     fun exec(argv: List<String>, session: String): NativeOffloadResult {
         if (argv.firstOrNull() in setOf("design-capture", "design-submit", "design-review")) return designCommand(argv, session)
         if (argv == listOf("help", "design")) return NativeOffloadResult(0, DESIGN_HELP + "\n")
+        if (argv.firstOrNull()=="queue") {
+            val reply=queueReply(session, argv.drop(1))
+            return NativeOffloadResult(if(reply.optBoolean("ok")) 0 else 1,reply.toString())
+        }
+        if (argv.firstOrNull()=="status") return handler.handle(NativeOffloadRequest(listOf("vscreen")+argv,session))
         val fresh = AgentLedger.call()
         // 1.1.6: two words that need no screen. `guide` = the short usage; `remembered <where>` = the agent reports
         // where it saved its note (the app shows it to the user).
@@ -335,7 +362,10 @@ class ApiServer(private val ctx: Context) {
         com.kilon.agentvscreen.host.A11yHeal.maybeHeal(ctx, "command")
         Turns.begin(session)
         try {
-            val res = handler.handle(NativeOffloadRequest(listOf("vscreen") + argv, session))
+            val raw = handler.handle(NativeOffloadRequest(listOf("vscreen") + argv, session))
+            val op = com.kilon.agentvscreen.core.BackgroundOperation
+            val waiting=if (argv.firstOrNull() in setOf("act","launch","claim") && op.state.value.ownerSessionId==session && !raw.output.trimStart().startsWith("{")) op.queueCount() else 0
+            val res=if(waiting>0) raw.copy(output=raw.output+"\n【协作】$waiting 个会话等候，queue status 查看；queue eta 60 回复，完成后 done。") else raw
             // First call after a long silence (likely a new conversation): one line pointing at the short usage.
             if (!fresh || argv.first() == "help") return res
             return res.copy(output = res.output.trimEnd() + "\n\n（ATVSX：用法速查 `vscreen guide`；完整说明 `vscreen help all`。）\n")
@@ -362,7 +392,7 @@ class ApiServer(private val ctx: Context) {
         }
         val session = sessionOf(r, json)
         val res = exec(argv, session)
-        val shots = if (argv.firstOrNull() in setOf("design-capture", "design-submit", "design-review")) emptyList() else ShotStore.refs(res.output)
+        val shots = if (argv.firstOrNull() in setOf("queue", "design-capture", "design-submit", "design-review")) emptyList() else ShotStore.refs(res.output)
         val textWithUrls = if (shots.isEmpty()) res.output else ShotStore.IN_TEXT.replace(res.output) { shotUrl(it.groupValues[1], r) }
         // 1.1: a command whose output is JSON (status, --json) is also given parsed as `data`, and its own "ok": false
         // makes the exit non-zero; an error's code is given as `code` — callers never parse text to know the outcome.

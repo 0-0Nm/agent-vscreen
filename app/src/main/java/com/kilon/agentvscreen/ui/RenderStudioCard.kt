@@ -64,20 +64,22 @@ internal fun RenderStudioCard(active: Boolean) {
     val onAccent = if (dark) Color(0xFF00382F) else colors.onPrimary
     val gap = Arrangement.spacedBy(8.dp)
     val inset = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
-    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp)) {
-        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = gap) {
-            Text("渲染工作台", style = MaterialTheme.typography.titleMedium, color = accent)
-            Text("预览本地 HTML 或 AI 最近的画面，无需启动副屏。",
+    Surface(Modifier.fillMaxWidth(), color = colors.background) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("本地预览", style = MaterialTheme.typography.headlineSmall)
+            Text("单页 HTML 与 AI 快照 · 独立于副屏",
                 style = MaterialTheme.typography.bodyMedium)
-            Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), color = colors.surface) {
-                Box(Modifier.fillMaxWidth().heightIn(min = 156.dp).padding(8.dp), contentAlignment = Alignment.Center) {
+            Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), color = colors.surfaceContainer) {
+                Box(Modifier.fillMaxWidth().heightIn(min = 210.dp).padding(8.dp), contentAlignment = Alignment.Center) {
                     val frame = image
                     if (frame != null) {
                         Image(frame.asImageBitmap(), "网页预览截图，非交互页面",
                             Modifier.fillMaxWidth().heightIn(max = 420.dp), contentScale = ContentScale.Fit)
                     } else if (!busy) {
-                        Text("选取文件或试用示例", style = MaterialTheme.typography.bodyMedium,
-                            color = colors.onSurfaceVariant)
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = gap) {
+                            Text("〈 / 〉", style = MaterialTheme.typography.headlineMedium, color = accent)
+                            Text("选取文件或试用示例", color = colors.onSurfaceVariant)
+                        }
                     }
                     if (busy) CircularProgressIndicator(color = accent)
                 }
@@ -102,7 +104,7 @@ internal fun RenderStudioCard(active: Boolean) {
                 }, modifier = Modifier.weight(1f), contentPadding = inset,
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = accent)) { Text("最近画面") }
             }
-            Text("仅打开可信文件。重新渲染只用于本地快照。", style = MaterialTheme.typography.bodySmall,
+            Text("仅打开可信的单文件（≤ 6 MiB）。重新渲染使用已读入的内容。", style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant)
             TextButton(onClick = { confirmRelease = true }, enabled = !busy,
                 modifier = Modifier.fillMaxWidth(), contentPadding = inset,

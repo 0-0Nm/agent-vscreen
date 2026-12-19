@@ -9,6 +9,9 @@ internal object ManualDisplayPolicy {
         liveDisplay -> Decision.REUSE
         else -> Decision.CREATE
     }
+    fun canOffer(same: Boolean, stopped: Boolean, takeover: Boolean, held: Boolean,
+                 running: Boolean, quiet: Boolean): Boolean =
+        same && !stopped && !takeover && !held && !running && quiet
     fun mayManage(manual: Boolean, currentGeneration: Boolean, activeAi: Boolean, takeover: Boolean): Boolean =
         manual && currentGeneration && !activeAi && !takeover
     fun showExisting(liveDisplay: Boolean, ownerChanged: Boolean): Boolean = liveDisplay && !ownerChanged
