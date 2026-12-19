@@ -8,6 +8,9 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
+    if: github.repository == '0-0Nm/agent-vscreen' && github.ref == 'refs/heads/feat/atvsx-render-studio'
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -86,14 +89,9 @@ jobs:
           (root / 'SUMMARY.json').write_text(json.dumps(summary, indent=2))
           print(json.dumps(summary))
           PYTEST
-      - name: Preserve targeted test artifacts
+      - name: Record test counts without storing artifacts
         if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ATVSX-targeted-test-results-${{ github.run_number }}
-          path: atvsx-targeted-test-results/
-          if-no-files-found: error
-          retention-days: 14
+        run: cat atvsx-targeted-test-results/SUMMARY.json >> "$GITHUB_STEP_SUMMARY"
       - name: Require actual passing JUnit results
         shell: bash
         run: |
@@ -170,10 +168,20 @@ jobs:
           PYCERT
           git rev-parse HEAD > atvsx-artifacts/source-commit.txt
           sha256sum atvsx-artifacts/ATVSX-debug.apk > atvsx-artifacts/SHA256SUMS.txt
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ATVSX-debug-${{ github.run_number }}
-          path: atvsx-artifacts/
-          if-no-files-found: error
-          retention-days: 14
-
+      - name: Publish verified ATVSX APK as a public prerelease
+        if: github.repository == '0-0Nm/agent-vscreen' && github.ref == 'refs/heads/feat/atvsx-render-studio' && github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)" = "$GITHUB_SHA"
+          tag="atvsx-17-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          cd atvsx-artifacts
+          sha256sum ATVSX-debug.apk > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "ATVSX .17 · Render Studio · $GITHUB_RUN_NUMBER" \
+            --notes "Signed debug preview. Source: $GITHUB_SHA. CI: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            ATVSX-debug.apk SHA256SUMS.txt source-commit.txt signing-certificate-sha256.txt
