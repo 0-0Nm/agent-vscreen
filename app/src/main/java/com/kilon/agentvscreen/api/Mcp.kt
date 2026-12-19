@@ -18,7 +18,7 @@ internal object Mcp {
         .put("name", "vscreen")
         .put("description", "在看不见的副屏里操作手机上的应用（不占用户主屏）。参数 command 就是一条 vscreen 命令行，例如 " +
             "`launch 设置`、`act \"tap 搜索; type 耳机; key enter until text:综合\"`、`act`（看一眼）、`status`、`help act`。" +
-            "返回四段文字（做了什么 / 这段时间 / 现在 / 注意）和截图；画面的意思由你看图判断。\n\n" + VScreenOffloadHandler.QUICK_HELP)
+            "返回四段文字（做了什么 / 这段时间 / 现在 / 注意）和截图；画面的意思由你看图判断。\n\n" + VScreenOffloadHandler.QUICK_HELP + "\n" + RenderStudio.HELP)
         .put("inputSchema", JSONObject().put("type", "object")
             .put("properties", JSONObject()
                 .put("command", JSONObject().put("type", "string").put("description", "vscreen 后面的部分，如 act \"tap 搜索; type 耳机\""))
@@ -66,6 +66,15 @@ internal object Mcp {
                 val cmd = a.optString("command").trim()
                 val argv = ApiServer.splitCommand(cmd)
                 val session = server.sessionOf(r, a)
+                if (argv.firstOrNull() == "render" || argv == listOf("help", "render")) {
+                    val reply = RenderStudio.execute(server.renderContext(), session,
+                        if (argv.first() == "help") emptyList() else argv.drop(1))
+                    val parts = JSONArray().put(JSONObject().put("type", "text").put("text", reply.text))
+                    reply.bitmap?.let { bitmap ->
+                        parts.put(JSONObject().put("type","image").put("mimeType","image/jpeg").put("data",RenderStudio.encode(bitmap)))
+                    }
+                    return result(id,JSONObject().put("content",parts).put("isError",reply.error))
+                }
                 val res = server.exec(argv, session)
                 val shots = if (argv.firstOrNull() in setOf("design-capture", "design-submit", "design-review")) emptyList() else ShotStore.refs(res.output)
                 var text = res.output

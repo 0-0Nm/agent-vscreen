@@ -136,6 +136,7 @@ class ApiServer(private val ctx: Context) {
     }
 
     @Synchronized fun stop() {
+        RenderStudio.stopLocal()
         listenerGeneration.invalidate()
         retry?.interrupt(); retry = null
         runCatching { server?.close() }; server = null
@@ -314,6 +315,8 @@ class ApiServer(private val ctx: Context) {
             ?.trim()?.take(64)?.replace(Regex("[^A-Za-z0-9_.:-]"), "_")?.takeIf { it.isNotEmpty() } ?: VScreenOffloadHandler.DEFAULT_SESSION
 
     /** Run one command for [session]: the caller's turn is open while it runs and for the quiet window after. */
+    internal fun renderContext(): Context = ctx.applicationContext
+
     fun exec(argv: List<String>, session: String): NativeOffloadResult {
         if (argv.firstOrNull() in setOf("design-capture", "design-submit", "design-review")) return designCommand(argv, session)
         if (argv == listOf("help", "design")) return NativeOffloadResult(0, DESIGN_HELP + "\n")

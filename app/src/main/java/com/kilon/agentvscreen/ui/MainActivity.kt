@@ -42,8 +42,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Visibility
@@ -174,12 +172,15 @@ class MainActivity : ComponentActivity() {
             }
 
             if (s.userStopped) Banner(
-                "你停止了 AI", "你在悬浮窗上按了“停止 AI”${if (s.stoppedAt > 0) "（" + java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date(s.stoppedAt)) + "）" else ""}。在你允许之前，agent 的每个操作都会被拒绝，它也会被告知来找你。关掉悬浮窗不会解除它。", Palette.stopped,
+                "你停止了 AI", "你在悬浮窗上按了“停止 AI”${if (s.stoppedAt > 0) "（" + java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date(s.stoppedAt)) + "）" else ""}。允许继续前，AI 无法操作。关闭悬浮窗不会解除停止。", Palette.stopped,
                 "允许继续",
             ) { BackgroundOperation.userResume() }
             if (s.windowHidden && s.displayId != null && !s.userStopped) Banner(
-                "小窗已收起", "AI 还在后台工作。下一轮开始时小窗会自己回来，也可以现在打开。", Palette.standby, "显示小窗",
+                "小窗已收起", "AI 仍在运行，小窗将在下一轮自动显示。", Palette.standby, "显示小窗",
             ) { BackgroundOperation.showWindow() }
+
+            // 渲染工作台：常驻首页，不依赖副屏状态或首次配置的展开状态。
+            RenderStudioCard()
 
             com.kilon.agentvscreen.host.Liveness.problem()?.let { p ->
                 Banner("后台运行受限", p, Palette.stopped, "去设置") {
@@ -192,15 +193,12 @@ class MainActivity : ComponentActivity() {
             val done = items.count { it.ok }
             Block(
                 title = "首次配置",
-                trailing = { Text("$done/${items.size}", color = if (allOk) Palette.takeover else MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold) },
+                trailing = { Text(if (allOk) "已就绪" else "$done/${items.size}", color = if (allOk) Palette.takeover else MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold) },
                 onHeader = if (allOk) ({ setupOpen = !setupOpen }) else null,
                 open = if (allOk) setupOpen else null,
             ) {
-                if (allOk && !setupOpen) {
-                    Text("全部就绪。只用 Shizuku：不占用 adb、不改无线调试，你的 agent 自己的 adb / Shizuku 照常用。", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    return@Block
-                }
-                Text("只用 Shizuku 这一条可共享的特权通道：不占用 adb，不改无线调试，不重启 adbd。每一项都只把本应用“加进去”，不动别的应用的设置。",
+                if (allOk && !setupOpen) return@Block
+                Text("通过 Shizuku 配置，不占用 adb，也不改无线调试。",
                     fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 items.forEachIndexed { i, it -> StepRow(i + 1, it) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
@@ -223,7 +221,7 @@ class MainActivity : ComponentActivity() {
                         startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
                     }) { Text("悬浮窗权限") }
                 }
-                setupLog.forEach { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                if (setupLog.isNotEmpty()) AtvsxLogDetails("配置结果", setupLog.joinToString("\n"))
             }
 
             if (isMainDisplay()) {
@@ -266,6 +264,8 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun Hero(s: BackgroundOperation.State, serviceOn: Boolean, setOn: (Boolean) -> Unit) {
         val mode = modeOf(s)
+        val alive = HostService.isAlive
+        val serviceError = if (alive) HostService.server?.lastError else null
         Box(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp))
                 .background(Brush.linearGradient(listOf(Color(0xFF2B1F7A), Color(0xFF151A3D), Color(0xFF0B2A44))))
@@ -277,46 +277,57 @@ class MainActivity : ComponentActivity() {
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text("ATVSX", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                        Text("给任何手机 agent 用的后台副屏", color = Color(0xB3FFFFFF), fontSize = 13.sp)
+                        Text("后台副屏服务", color = Color(0xB3FFFFFF), fontSize = 13.sp)
                     }
                     Switch(checked = serviceOn, onCheckedChange = setOn)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    val ok = HostService.isAlive && HostService.server?.lastError == null
+                    val ok = alive && serviceError == null
                     Box(Modifier.size(8.dp).clip(CircleShape).background(if (ok) Palette.takeover else Palette.stopped))
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        if (HostService.isAlive) (HostService.server?.lastError ?: "服务运行中 · 127.0.0.1:${ApiConfig.port}") else "服务已停止",
+                        when {
+                            !alive -> "服务已停止"
+                            serviceError != null -> "端口 ${ApiConfig.port} 监听异常"
+                            else -> "服务运行中 · 127.0.0.1:${ApiConfig.port}"
+                        },
                         color = Color.White, fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    if (HostService.isAlive && HostService.server?.lastError != null) {
+                    if (serviceError != null) {
                         TextButton(onClick = { portEditorOpen = true }) { Text("修改端口", color = Color.White) }
                     }
                 }
-                // The screen right now.
-                Row(
+                if (s.displayId != null) Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color(0x1FFFFFFF)).padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(Modifier.size(width = 30.dp, height = 46.dp).glowBorder(if (s.displayId == null) Mode.IDLE else mode, 7.dp, width = 2.dp, pad = 4.dp)
+                    Box(Modifier.size(width = 30.dp, height = 46.dp).glowBorder(mode, 7.dp, width = 2.dp, pad = 4.dp)
                         .clip(RoundedCornerShape(7.dp)).background(Palette.ink), contentAlignment = Alignment.BottomCenter) {
                         Box(Modifier.padding(bottom = 4.dp).width(12.dp).height(2.dp).clip(RoundedCornerShape(1.dp)).background(Color(0xB3FFFFFF)))
                     }
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(if (s.displayId == null) "还没有副屏" else Palette.word(mode), color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                        Text(Palette.word(mode), color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                         Text(
-                            if (s.displayId == null) "你可以手动打开副屏，再自己选择要看的应用"
-                            else (s.agentTitle ?: "副屏 ${s.screenWidth}×${s.screenHeight} · 会话 ${s.ownerSessionId ?: "-"}"),
+                            (s.agentTitle ?: "副屏 ${s.screenWidth}×${s.screenHeight} · 会话 ${s.ownerSessionId ?: "-"}"),
                             color = Color(0xB3FFFFFF), fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    if (s.displayId != null) TextButton(onClick = { startActivity(Intent(this@MainActivity, FullscreenActivity::class.java)) }) {
-                        Text("查看", color = Color.White)
+                }
+                Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface) {
+                    Column(Modifier.fillMaxWidth().padding(10.dp)) {
+                        ManualDisplayControls(activity = this@MainActivity, compact = true)
+                        val errors = listOfNotNull(
+                            serviceError?.let { "服务：$it" },
+                            s.connectionError?.takeIf { it.isNotBlank() }?.let { "副屏：$it" },
+                        )
+                        if (errors.isNotEmpty()) AtvsxLogDetails(
+                            if (errors.size > 1) "服务与副屏异常" else if (serviceError != null) "服务异常" else "副屏连接异常",
+                            errors.joinToString("\n"),
+                        )
                     }
                 }
-                ManualDisplayControls(activity = this@MainActivity, compact = true)
             }
         }
     }
@@ -331,7 +342,7 @@ class MainActivity : ComponentActivity() {
         val port = com.kilon.agentvscreen.api.PortSettingsPolicy.parse(input)
         Block("连接端口") {
             Text("本机地址：127.0.0.1:$configured", fontWeight = FontWeight.Medium)
-            Text("两个共存版必须使用不同端口，例如 18766 和 18767。修改会中断本版本现有连接，之后请重新复制接入配置；不会更改另一个版本。",
+            Text("共存版本需使用不同端口。修改会断开本版本连接，请重新复制接入配置。",
                 fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             OutlinedButton(onClick = { input = ApiConfig.port.toString(); portEditorOpen = true }, enabled = !busy) { Text("修改端口") }
             feedback?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -381,8 +392,6 @@ class MainActivity : ComponentActivity() {
         var rawOpen by remember { mutableStateOf(false) }
         val ledger by com.kilon.agentvscreen.api.AgentLedger.snap.collectAsState()
         Block("接入 agent") {
-            // Human manual-display controls stay visible for every connection mode and never expose a token.
-            ManualDisplayControls(activity = this@MainActivity)
             val tabs = listOf("命令行", "MCP", "HTTP")
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                 tabs.forEachIndexed { i, t ->
@@ -499,7 +508,7 @@ class MainActivity : ComponentActivity() {
                         Button(onClick = { runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(ts.authUrl))) } }, modifier = Modifier.fillMaxWidth()) { Text("在浏览器里登录 Tailscale") }
                         TextButton(onClick = { copy("登录链接", ts.authUrl!!) }) { Text("复制登录链接（在电脑上打开也行）") }
                     }
-                    ts.error != null -> Text("内置 Tailscale：${ts.error}（会自动重试）", fontSize = 12.sp, color = Palette.stopped)
+                    ts.error != null -> AtvsxLogDetails("Tailscale 异常 · 自动重试中", ts.error.orEmpty())
                     else -> Text("内置 Tailscale 正在启动（${ts.state}）…", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 TextButton(onClick = { more = !more }) { Text(if (more) "收起高级选项" else "高级：auth key、自建控制服务器") }
@@ -532,7 +541,8 @@ class MainActivity : ComponentActivity() {
         var detailed by remember { mutableStateOf(devil.isEnabled()) }
         var detailedTail by remember { mutableStateOf<String?>(null) }
         var open by remember { mutableStateOf(false) }
-        Block("诊断", trailing = { Icon(if (open) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null) }, onHeader = { open = !open }) {
+        Block("诊断", open = open, onHeader = { open = !open }) {
+            if (!open) return@Block
             Toggle("Devil Log（详细调试日志）", "默认关闭 · 单独保存副屏诊断事件", detailed) {
                 runCatching { devil.init(applicationContext); devil.setEnabled(it) }
                 detailed = devil.isEnabled(); detailedTail = null
@@ -541,7 +551,7 @@ class MainActivity : ComponentActivity() {
                 TextButton(onClick = { detailedTail = devil.tail(20) }) { Text("读取最近详细日志") }
                 detailedTail?.let { Text(it.ifEmpty { "暂无详细日志" }, fontSize = 11.sp) }
             }
-            Text("出问题时把诊断信息发给开发者：版本、配置状态和最近日志（不含令牌、不含你输入的字）。", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("包含版本、配置和最近日志，不含令牌及输入文字。", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { copy("诊断信息", diagnostics(items)) }) { Icon(Icons.Filled.ContentCopy, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text("复制") }
                 OutlinedButton(onClick = {
@@ -551,11 +561,9 @@ class MainActivity : ComponentActivity() {
                     }
                 }) { Icon(Icons.Filled.Share, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text("分享") }
             }
-            AnimatedVisibility(open) {
-                SelectionContainer {
-                    Text(AppLogger.tail(80), fontFamily = FontFamily.Monospace, fontSize = 10.sp, lineHeight = 13.sp,
-                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(10.dp))
-                }
+            SelectionContainer {
+                Text(diagnostics(items), fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 15.sp,
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(10.dp))
             }
         }
     }

@@ -9,7 +9,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -126,7 +128,7 @@ internal fun ManualDisplayControls(
             }
             aiOwnedDisplay -> {
                 Text(
-                    "已有副屏会保留原页面和会话。这里可以唤起查看，不抢占、切换应用或关闭。",
+                    "AI 持有副屏，仅查看，不接管。",
                     fontSize = if (compact) MaterialTheme.typography.bodySmall.fontSize else MaterialTheme.typography.bodyMedium.fontSize,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -137,19 +139,16 @@ internal fun ManualDisplayControls(
                 ) { Text("全屏查看当前副屏") }
             }
             else -> {
-                if (!compact) {
-                    Text(
-                        if (manualOwn) "这是你手动打开并持有的副屏。可选应用，或只在确认后关闭副屏生命周期。"
-                        else "先选应用，ATVSX 再连接并打开副屏；取消选择不建屏。",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
                 if (!hasDisplay) {
                     Button(
                         onClick = ::loadApps,
-                        enabled = !busy,
+                        enabled = !busy && !loadingApps,
                         modifier = Modifier.fillMaxWidth(),
-                    ) { ButtonLabel(if (busy) "正在打开副屏…" else "选应用打开副屏", busy) }
+                    ) { ButtonLabel(when {
+                        loadingApps -> "加载应用…"
+                        busy -> "正在打开副屏…"
+                        else -> "选应用打开副屏"
+                    }, busy || loadingApps) }
                 } else {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = ::loadApps, enabled = !busy && !loadingApps, modifier = Modifier.weight(1f)) {
@@ -174,7 +173,7 @@ internal fun ManualDisplayControls(
                 }
             }
         }
-        if (!switchOnly && !chooserOpen) error?.let { Text("错误：$it", color = MaterialTheme.colorScheme.error) }
+        if (!switchOnly && !chooserOpen) error?.let { AtvsxLogDetails("副屏操作失败", it) }
     }
 
     if (chooserOpen) {
@@ -186,7 +185,7 @@ internal fun ManualDisplayControls(
             title = { Text("选择要在副屏打开的应用") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    error?.let { AtvsxLogDetails("打开应用失败", it) }
                     OutlinedTextField(
                         value = search,
                         onValueChange = { search = it },
@@ -224,6 +223,23 @@ internal fun ManualDisplayControls(
                 TextButton(onClick = { confirmClose = false; closeManualDisplay() }) { Text("确认关闭") }
             },
         )
+    }
+}
+
+@Composable
+internal fun AtvsxLogDetails(summary: String, details: String) {
+    // Retry counters may change while the user is reading the same incident.
+    var expanded by remember(summary) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth()) {
+        TextButton(onClick = { expanded = !expanded }) {
+            Text(summary + if (expanded) " · 收起详情" else " · 展开详情")
+        }
+        if (expanded) {
+            SelectionContainer {
+                Text(details, style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 160.dp).verticalScroll(rememberScrollState()))
+            }
+        }
     }
 }
 
