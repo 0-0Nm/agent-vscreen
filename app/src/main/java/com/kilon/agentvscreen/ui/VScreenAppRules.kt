@@ -17,7 +17,10 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -27,7 +30,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
@@ -35,7 +37,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.kilon.agentvscreen.core.BackgroundOperation
 import com.kilon.agentvscreen.core.VScreenStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -75,23 +76,27 @@ fun VScreenAppRules() {
         Text("还没有限制：后台可以打开和操作所有应用（付费、删除等按钮仍需你确认）。", fontSize = 13.sp)
     } else {
         rules.entries.sortedBy { labels[it.key] ?: it.key }.forEach { (pkg, rule) ->
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                    .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            val blocked = rule == VScreenStore.Rule.BLOCK
+            val colors = MaterialTheme.colorScheme
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                    .background(colors.surfaceContainerHigh).padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Column(Modifier.weight(1f)) {
-                    Text(labels[pkg] ?: pkg, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(
-                        "${rule.zh} · $pkg", fontSize = 12.sp,
-                        color = if (rule == VScreenStore.Rule.BLOCK) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
+                labels[pkg]?.let { Text(it, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium) }
+                Text(pkg, modifier = Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant)
+                Text(rule.zh, style = MaterialTheme.typography.labelMedium,
+                    color = if (blocked) colors.error else colors.primary)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = {
+                        VScreenStore.setRule(pkg, if (blocked) VScreenStore.Rule.READONLY else VScreenStore.Rule.BLOCK)
+                    }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(4.dp)) {
+                        Text(if (blocked) "改只读" else "改禁止")
+                    }
+                    TextButton(onClick = { VScreenStore.setRule(pkg, null) }, modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(4.dp)) { Text("移除") }
                 }
-                TextButton(onClick = {
-                    VScreenStore.setRule(pkg, if (rule == VScreenStore.Rule.BLOCK) VScreenStore.Rule.READONLY else VScreenStore.Rule.BLOCK)
-                }) { Text(if (rule == VScreenStore.Rule.BLOCK) "改只读" else "改禁止") }
-                TextButton(onClick = { VScreenStore.setRule(pkg, null) }) { Text("移除") }
             }
         }
     }
@@ -115,7 +120,7 @@ private fun AddRuleDialog(
     var picked by remember { mutableStateOf<Pair<String, String>?>(null) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(picked?.first ?: "选择应用") },
+        title = { Text(picked?.first ?: "选择应用", maxLines = 2, overflow = TextOverflow.Ellipsis) },
         text = {
             val p = picked
             if (p == null) {
@@ -127,24 +132,26 @@ private fun AddRuleDialog(
                     Spacer(Modifier.height(8.dp))
                     val q = query.trim().lowercase()
                     val shown = apps.filter { it.second !in existing && (q.isEmpty() || it.first.lowercase().contains(q) || it.second.lowercase().contains(q)) }
-                    LazyColumn(Modifier.fillMaxWidth().height(360.dp)) {
+                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
                         items(shown, key = { it.second }) { a ->
                             Column(Modifier.fillMaxWidth().clickable { picked = a }.padding(vertical = 8.dp)) {
                                 Text(a.first, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(a.second, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(a.second, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }
                 }
             } else {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(p.second, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     OutlinedButton(onClick = { onPick(p.second, VScreenStore.Rule.BLOCK) }, modifier = Modifier.fillMaxWidth()) {
-                        Text("禁止操作（不能打开、读屏、操作）")
+                        Text("禁止操作")
                     }
+                    Text("不能打开、读屏或操作。", style = MaterialTheme.typography.bodySmall)
                     OutlinedButton(onClick = { onPick(p.second, VScreenStore.Rule.READONLY) }, modifier = Modifier.fillMaxWidth()) {
-                        Text("只读（能看和滚动，不能点击输入）")
+                        Text("只读")
                     }
+                    Text("能查看和滚动，不能点击或输入。", style = MaterialTheme.typography.bodySmall)
                 }
             }
         },

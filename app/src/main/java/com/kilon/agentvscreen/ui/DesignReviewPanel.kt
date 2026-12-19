@@ -68,11 +68,11 @@ import kotlin.math.max
 import kotlin.math.min
 
 @Composable
-internal fun DesignReviewPanel(onClose: () -> Unit, canRespond: () -> Boolean) {
+internal fun DesignReviewPanel(initialRevision: String?, onClose: () -> Unit, canRespond: () -> Boolean) {
     BackHandler(onBack = onClose)
 
     val drafts by DesignInbox.inbox.collectAsState()
-    var selectedRevisionId by remember { mutableStateOf<String?>(null) }
+    var selectedRevisionId by remember { mutableStateOf(initialRevision) }
     var selectedRegionId by remember { mutableStateOf<String?>(null) }
     var feedbackText by remember { mutableStateOf("") }
     var submitError by remember { mutableStateOf<String?>(null) }

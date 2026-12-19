@@ -4,6 +4,12 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.ui.draw.rotate
 import android.content.ClipData
 import android.content.ClipboardManager
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -101,6 +107,7 @@ import kotlinx.coroutines.withContext
 
 /** Home: is it running, is it set up, how an agent connects, the few settings, and diagnostics. */
 class MainActivity : ComponentActivity() {
+    private var reviewStart: String? = null
     private var designOpen by mutableStateOf(false)
     private fun isMainDisplay() = display?.displayId == android.view.Display.DEFAULT_DISPLAY
     private var portEditorOpen by mutableStateOf(false)
@@ -108,9 +115,12 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         setContent { AvsTheme { Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Box(Modifier.fillMaxSize()) {
+                Home()
             if (designOpen && isMainDisplay()) {
-                DesignReviewPanel(onClose = { designOpen = false }, canRespond = { isMainDisplay() && hasWindowFocus() })
-            } else Home()
+                DesignReviewPanel(initialRevision = reviewStart, onClose = { designOpen = false }, canRespond = { isMainDisplay() && hasWindowFocus() })
+            }
+            }
         } } }
     }
 
@@ -160,17 +170,22 @@ class MainActivity : ComponentActivity() {
             }
         }
         val allOk = items.isNotEmpty() && items.filter { it.key != "accessibility" }.all { it.ok }
-        Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Hero(s, serviceOn) { on ->
+        var page by rememberSaveable { mutableIntStateOf(0) }
+        val primaryDisplay = isMainDisplay()
+        val drafts by com.kilon.agentvscreen.api.DesignInbox.inbox.collectAsState()
+        val pending = if (primaryDisplay) drafts.count { it.feedback == null } else 0
+        val focus = LocalFocusManager.current
+        val select: (Int) -> Unit = { next -> focus.clearFocus(force = true); page = next }
+        BackHandler(enabled = page != 0 && !designOpen) { select(0) }
+        StudioTheme {
+        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
+            StudioHeader(page, serviceOn, HostService.isAlive, HostService.server?.lastError != null) { on ->
                 serviceOn = on; Prefs.setServiceOn(this@MainActivity, on)
                 if (on) HostService.start(this@MainActivity) else { BackgroundOperation.stopAndRelease("用户停止了服务"); HostService.stop(this@MainActivity) }
                 tick++
             }
-
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                StudioPage(page == 0 && !designOpen) {
             if (s.userStopped) Banner(
                 "你停止了 AI", "你在悬浮窗上按了“停止 AI”${if (s.stoppedAt > 0) "（" + java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date(s.stoppedAt)) + "）" else ""}。允许继续前，AI 无法操作。关闭悬浮窗不会解除停止。", Palette.stopped,
                 "允许继续",
@@ -178,17 +193,34 @@ class MainActivity : ComponentActivity() {
             if (s.windowHidden && s.displayId != null && !s.userStopped) Banner(
                 "小窗已收起", "AI 仍在运行，小窗将在下一轮自动显示。", Palette.standby, "显示小窗",
             ) { BackgroundOperation.showWindow() }
-
-            // 渲染工作台：常驻首页，不依赖副屏状态或首次配置的展开状态。
-            RenderStudioCard()
-
+                    DisplayStage(s, page == 0 && !designOpen, primaryDisplay)
+                    ManualDisplayControls(activity = this@MainActivity, compact = true)
+                    val issue = HostService.server?.lastError
+                    if (issue != null) {
+                        AtvsxLogDetails("服务监听异常", issue)
+                        OutlinedButton(onClick = {portEditorOpen = true}) { Text("修改端口") }
+                    }
+                    s.connectionError?.takeIf { it.isNotBlank() }?.let { AtvsxLogDetails("副屏连接异常", it) }
+                    if (items.isNotEmpty() && !allOk) StudioLink("完成首次配置", "检查权限与连接") { select(3) }
             com.kilon.agentvscreen.host.Liveness.problem()?.let { p ->
                 Banner("后台运行受限", p, Palette.stopped, "去设置") {
                     val opened = com.kilon.agentvscreen.host.Liveness.openBackgroundSettings(this@MainActivity)
                     Toast.makeText(this@MainActivity, "已打开：$opened。把 ATVSX 设为允许自启动、关联启动和后台活动", Toast.LENGTH_LONG).show()
                 }
             }
-
+                    if (primaryDisplay && pending > 0) StudioLink("设计反馈", "$pending 份待处理") { select(2) }
+                    StudioLink("渲染工作台", "本地 HTML 与 AI 快照") { select(1) }
+                    StudioLink("接入 Agent", "命令行、MCP、HTTP") { select(3) }
+                }
+                StudioPage(page == 1 && !designOpen) {
+                    RenderStudioCard(active = page == 1 && !designOpen)
+                }
+                StudioPage(page == 2 && !designOpen) {
+                    if (primaryDisplay) {
+                        ReviewSummary(drafts) { revision -> reviewStart = revision; designOpen = true }
+                    } else Text("请回到手机主屏查看设计稿和提交反馈。")
+                }
+                StudioPage(page == 3 && !designOpen) {
             // ── setup ──
             val done = items.count { it.ok }
             Block(
@@ -224,16 +256,12 @@ class MainActivity : ComponentActivity() {
                 if (setupLog.isNotEmpty()) AtvsxLogDetails("配置结果", setupLog.joinToString("\n"))
             }
 
-            if (isMainDisplay()) {
-                val drafts by com.kilon.agentvscreen.api.DesignInbox.inbox.collectAsState()
-                OutlinedButton(onClick = { designOpen = true }) { Text("设计稿 · 待反馈 ${drafts.count { it.feedback == null }}") }
-            }
-            Connect()
+            Connect(page == 3 && !designOpen)
 
             PortSettings()
 
             // ── settings ──
-            Block("设置") {
+            Block("副屏行为") {
                 Toggle("悬浮窗", "有副屏时在所有应用上方显示", s.showPreview) { BackgroundOperation.setShowPreview(it); if (it) Overlay.refresh() }
                 Toggle("精确文字识别", "PP-OCR，在本机运行", s.accurateOcr) { BackgroundOperation.setAccurateOcr(it) }
                 Toggle("后台录制", "【这段时间】里的拼图", s.recording) { BackgroundOperation.setRecording(it) }
@@ -258,77 +286,10 @@ class MainActivity : ComponentActivity() {
             Diagnostics(items)
             Text("ATVSX ${BuildConfig.VERSION_NAME} · 副屏能力来自 Minis VScreen", fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 12.dp))
-        }
-    }
-
-    @Composable
-    private fun Hero(s: BackgroundOperation.State, serviceOn: Boolean, setOn: (Boolean) -> Unit) {
-        val mode = modeOf(s)
-        val alive = HostService.isAlive
-        val serviceError = if (alive) HostService.server?.lastError else null
-        Box(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp))
-                .background(Brush.linearGradient(listOf(Color(0xFF2B1F7A), Color(0xFF151A3D), Color(0xFF0B2A44))))
-                .padding(18.dp),
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Image(painterResource(R.drawable.ic_logo), null, Modifier.size(52.dp).clip(RoundedCornerShape(14.dp)))
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("ATVSX", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                        Text("后台副屏服务", color = Color(0xB3FFFFFF), fontSize = 13.sp)
-                    }
-                    Switch(checked = serviceOn, onCheckedChange = setOn)
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    val ok = alive && serviceError == null
-                    Box(Modifier.size(8.dp).clip(CircleShape).background(if (ok) Palette.takeover else Palette.stopped))
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        when {
-                            !alive -> "服务已停止"
-                            serviceError != null -> "端口 ${ApiConfig.port} 监听异常"
-                            else -> "服务运行中 · 127.0.0.1:${ApiConfig.port}"
-                        },
-                        color = Color.White, fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (serviceError != null) {
-                        TextButton(onClick = { portEditorOpen = true }) { Text("修改端口", color = Color.White) }
-                    }
-                }
-                if (s.displayId != null) Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color(0x1FFFFFFF)).padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(Modifier.size(width = 30.dp, height = 46.dp).glowBorder(mode, 7.dp, width = 2.dp, pad = 4.dp)
-                        .clip(RoundedCornerShape(7.dp)).background(Palette.ink), contentAlignment = Alignment.BottomCenter) {
-                        Box(Modifier.padding(bottom = 4.dp).width(12.dp).height(2.dp).clip(RoundedCornerShape(1.dp)).background(Color(0xB3FFFFFF)))
-                    }
-                    Spacer(Modifier.width(14.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(Palette.word(mode), color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                        Text(
-                            (s.agentTitle ?: "副屏 ${s.screenWidth}×${s.screenHeight} · 会话 ${s.ownerSessionId ?: "-"}"),
-                            color = Color(0xB3FFFFFF), fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-                Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface) {
-                    Column(Modifier.fillMaxWidth().padding(10.dp)) {
-                        ManualDisplayControls(activity = this@MainActivity, compact = true)
-                        val errors = listOfNotNull(
-                            serviceError?.let { "服务：$it" },
-                            s.connectionError?.takeIf { it.isNotBlank() }?.let { "副屏：$it" },
-                        )
-                        if (errors.isNotEmpty()) AtvsxLogDetails(
-                            if (errors.size > 1) "服务与副屏异常" else if (serviceError != null) "服务异常" else "副屏连接异常",
-                            errors.joinToString("\n"),
-                        )
-                    }
                 }
             }
+            StudioNav(page, pending, select)
+        }
         }
     }
 
@@ -385,13 +346,14 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun Connect() {
+    private fun Connect(active: Boolean) {
         var tab by remember { mutableIntStateOf(0) }
         var token by remember { mutableStateOf(ApiConfig.token) }
         var showToken by remember { mutableStateOf(false) }
         var rawOpen by remember { mutableStateOf(false) }
+        LaunchedEffect(active) { if (!active) { showToken = false; rawOpen = false } }
         val ledger by com.kilon.agentvscreen.api.AgentLedger.snap.collectAsState()
-        Block("接入 agent") {
+        Block("接入 Agent") {
             val tabs = listOf("命令行", "MCP", "HTTP")
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                 tabs.forEachIndexed { i, t ->
@@ -601,8 +563,8 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun Block(title: String, trailing: (@Composable () -> Unit)? = null, onHeader: (() -> Unit)? = null, open: Boolean? = null, content: @Composable () -> Unit) {
         Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surfaceContainer)
-                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(24.dp)).animateContentSize().padding(16.dp),
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceContainer)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(18.dp)).animateContentSize().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(Modifier.fillMaxWidth().then(if (onHeader != null) Modifier.clickable(onClick = onHeader) else Modifier), verticalAlignment = Alignment.CenterVertically) {
