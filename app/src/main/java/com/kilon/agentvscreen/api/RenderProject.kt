@@ -26,6 +26,12 @@ internal class RenderProject private constructor(val files:Map<String,ByteArray>
             }
             return RenderProject(m)
         }
+        fun encoded(s:String):RenderProject {
+            require(s.length in 4..2796204)
+            val b=java.util.Base64.getDecoder().decode(s)
+            require(b.size<=2097152)
+            return zip(b)
+        }
         fun zip(raw:ByteArray):RenderProject {
             require(raw.size<=RenderPolicy.LIMIT)
             val m=linkedMapOf<String,ByteArray>();var total=0;var entries=0

@@ -2,6 +2,26 @@ package com.kilon.agentvscreen.api
 import org.junit.Assert.*
 import org.junit.Test
 class RenderPolicyTest {
+    @Test fun namedGrantRequiresApprovalAndCannotReplacePage(){
+        var now=0L;val g=PreviewGrant{now}
+        assertNull(g.request("default",1));val t=g.request("design",1)!!
+        assertNull(g.request("other",1));assertFalse(g.permits("design",1,"tree"))
+        assertFalse(g.decide(t,2,true));assertTrue(g.decide(t,1,true))
+        assertTrue(g.permits("design",1,"patch"));assertFalse(g.permits("other",1,"tree"))
+        for(op in listOf("reload","close","demo","project","open","zip"))assertFalse(g.permits("design",1,op))
+        now=300001;assertFalse(g.permits("design",1,"tree"));g.sweep();assertNull(g.allowed)
+        val next=g.request("design",2)!!;g.clear();assertFalse(g.decide(next,2,true))
+    }
+    @Test fun expireAndDeny(){
+        var now=0L;val g=PreviewGrant{now};val r=g.request("x",1)!!;now=60001
+        assertFalse(g.decide(r,1,true));val t=g.request("y",1)!!;assertTrue(g.decide(t,1,false));assertFalse(g.permits("y",1,"tree"))
+    }
+    @Test fun encodedProjectLimits(){
+        val data=java.util.Base64.getEncoder().encodeToString(archive("index.html","a.js"))
+        assertEquals("ok",RenderProject.encoded(data).html)
+        assertTrue(runCatching{RenderProject.encoded("invalid*")}.isFailure)
+        assertTrue(runCatching{RenderProject.encoded("a".repeat(2796205))}.isFailure)
+    }
     @Test fun patchValidation(){
         assertTrue(RenderDom.valid(listOf("patch","#demo","border-radius","20px")))
         assertTrue(RenderDom.valid(listOf("undo")))

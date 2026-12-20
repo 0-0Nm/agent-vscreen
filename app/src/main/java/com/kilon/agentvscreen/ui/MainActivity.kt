@@ -209,11 +209,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
                     if (primaryDisplay && pending > 0) StudioLink("设计反馈", "$pending 份待处理") { select(2) }
-                    StudioLink("渲染工作台", "本地 HTML 与 AI 快照") { select(1) }
+                    StudioLink("渲染工作台", "HTML、工程 ZIP 与 AI 快照") { select(1) }
                     StudioLink("接入 Agent", "命令行、MCP、HTTP") { select(3) }
                 }
                 StudioPage(page == 1 && !designOpen) {
-                    RenderStudioCard(active = page == 1 && !designOpen)
+                    RenderStudioCard(active = page == 1 && !designOpen, canApprove = { isMainDisplay() && hasWindowFocus() })
                 }
                 StudioPage(page == 2 && !designOpen) {
                     if (primaryDisplay) {

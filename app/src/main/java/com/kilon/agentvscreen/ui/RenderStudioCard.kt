@@ -23,16 +23,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun RenderStudioCard(active: Boolean) {
+internal fun RenderStudioCard(active: Boolean, canApprove: () -> Boolean) {
     val ctx = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     var confirmRelease by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var state by remember { mutableStateOf("单页 HTML · 仅打开可信内容") }
-    var image by remember { mutableStateOf(RenderStudio.latest) }
-    LaunchedEffect(active) {
-        if (active) image = RenderStudio.latest
-    }
+    val preview by RenderStudio.preview.collectAsState()
+    val image = preview.image
+    LaunchedEffect(preview.revision) { if(preview.revision==0L && !busy) state="等待预览" }
     fun submit(zip: (() -> ByteArray)?=null, input: () -> List<String>) {
         if (busy) return
         busy=true;state="正在生成预览…"
@@ -41,7 +40,6 @@ internal fun RenderStudioCard(active: Boolean) {
                 val res = withContext(Dispatchers.IO) { val a=input()
                     if(zip!=null) RenderStudio.execute(ctx,"/local",a,zip())
                     else RenderStudio.execute(ctx,"/local",a) }
-                image=RenderStudio.latest
                 state=when(res.text){
                     "RENDER_OWNED" -> "AI 正在使用工作台，可查看最新画面或先释放。"
                     "RENDER_IDLE" -> "尚未打开页面"
@@ -95,8 +93,22 @@ internal fun RenderStudioCard(active: Boolean) {
                     if (busy) CircularProgressIndicator(color = accent)
                 }
             }
-            if (image != null) Text("静态截图 · 不可点击", style = MaterialTheme.typography.labelSmall, color = accent)
-            Text(state, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            if (image != null) Text("快照自动同步 · 第 ${preview.frame} 帧 · 不可点击", style = MaterialTheme.typography.labelSmall, color = accent)
+            if(active && preview.local) {
+                preview.request?.let { ticket ->
+                    Text("会话 ${ticket.session} 申请调试 · #${ticket.serial}",style=MaterialTheme.typography.titleMedium)
+                    Text("允许后 5 分钟内可读取画面、控制台、输入和调整样式。仅在可信环境核对会话名与编号后允许；会话名不是身份认证。", style=MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement=gap) {
+                        OutlinedButton(onClick={if(canApprove()) RenderStudio.decide(ticket,false)}){Text("拒绝")}
+                        Button(onClick={state=if(canApprove() && RenderStudio.decide(ticket,true)) "已允许本次调试" else "请在主屏确认请求仍有效，并确认 AI 未暂停"}){Text("允许调试")}
+                    }
+                }
+                preview.access?.let { ticket ->
+                    Text("调试中 · ${ticket.session}（最多 5 分钟）")
+                    OutlinedButton(onClick={if(canApprove()){RenderStudio.revoke(ticket);state="已收回，当前页面保留"}}){Text("收回调试权")}
+                }
+            }
+            Text(if(image!=null && !preview.local && !busy) "AI 预览 · 版本 ${preview.revision}" else state, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = gap) {
                 Button(onClick = { picker.launch(arrayOf("text/html")) }, enabled = !busy,
                     modifier = Modifier.weight(1f), contentPadding = inset,
@@ -110,7 +122,6 @@ internal fun RenderStudioCard(active: Boolean) {
                     modifier = Modifier.weight(1f), contentPadding = inset,
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = accent)) { Text("重新渲染") }
                 OutlinedButton(onClick = {
-                    image = RenderStudio.latest
                     if (!busy) state = if (image == null) "暂无画面" else "最近一次截图"
                 }, modifier = Modifier.weight(1f), contentPadding = inset,
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = accent)) { Text("最近画面") }
@@ -132,7 +143,6 @@ internal fun RenderStudioCard(active: Boolean) {
                 TextButton(enabled = !busy, onClick = {
                     confirmRelease = false
                     RenderStudio.stopLocal()
-                    image = null
                     state = "已请求释放"
                 }) { Text("确认释放", color = colors.error) }
             },
