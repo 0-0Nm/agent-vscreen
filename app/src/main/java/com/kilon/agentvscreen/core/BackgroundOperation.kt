@@ -259,7 +259,7 @@ object BackgroundOperation {
         mainHandler.removeCallbacks(idlePark)
         if (!d.parked) return null
         val r = d.unpark()
-        _state.update { it.copy(powerSaving = false) }
+        _state.update { if (display === d) it.copy(powerSaving = d.parked) else it }
         return r
     }
 
@@ -919,6 +919,7 @@ object BackgroundOperation {
         val d = acquireInner(sessionId, create, landscape, scale)
         mainHandler.removeCallbacks(idlePark)
         if (d.parked) unpark(d)?.let { _state.update { st -> st.copy(note = it) } }
+        if (d.parked) throw ActionError("DISPLAY_NOT_AWAKE", "画面仍暂停；未执行操作，使用 act 重试")
         return d
     }
 

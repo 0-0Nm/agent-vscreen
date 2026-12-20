@@ -1,6 +1,7 @@
 package com.kilon.agentvscreen.ui
 
 import androidx.compose.foundation.*
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.*
 import androidx.compose.material.icons.Icons
@@ -112,7 +113,32 @@ import com.kilon.agentvscreen.core.BackgroundOperation
         Text(if(present) "DISPLAY  /  ${s.displayId}" else "ATVSX   /   STANDBY",Modifier.align(Alignment.TopStart).padding(15.dp),fontSize=11.sp,fontFamily=FontFamily.Monospace,color=ink)
         if(present && owner!=null && !s.powerSaving && primaryDisplay){
             if(show.value) key(owner,s.generation){VScreenLiveFrame(owner,Modifier.padding(top=40.dp,bottom=54.dp).fillMaxSize(),interactive=false)}
-            TextButton(onClick={show.value=!show.value},modifier=Modifier.align(Alignment.BottomCenter)){Text(if(show.value)"隐藏预览" else "查看实时画面",color=ink)}
+            val scope=rememberCoroutineScope()
+            var checking by remember(owner,s.generation){mutableStateOf(false)}
+            var result by remember(owner,s.generation){mutableStateOf("")}
+            Row(Modifier.align(Alignment.BottomCenter)) {
+                TextButton(onClick={show.value=!show.value;result=""}){Text(if(show.value)"隐藏预览" else "查看实时画面",color=ink)}
+                if(show.value && !s.userStopped && s.takeoverSessionId==null) TextButton(enabled=!checking,onClick={
+                    checking=true
+                    scope.launch {
+                        try {
+                            result=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){
+                                val d=BackgroundOperation.previewDisplayFor(owner)
+                                if(d==null || d.generation!=s.generation) "画面已切换" else {
+                                    val now=android.os.SystemClock.elapsedRealtime()
+                                    val f=d.awaitFrameAfterInfo(now,180)
+                                    val refreshed=f?.fresh==true || d.refreshIfStale(f?.ageMs ?: -1L,{
+                                        val current=BackgroundOperation.state.value
+                                        !current.userStopped && current.takeoverSessionId==null && BackgroundOperation.previewDisplayFor(owner)===d
+                                    }) { com.kilon.agentvscreen.cmd.LayoutInspector.refreshReport(owner,d) }
+                                    if(refreshed) "已更新" else "未确认新帧"
+                                }
+                            }
+                        } finally { checking=false }
+                    }
+                }){Text(if(checking) "刷新中…" else "刷新画面",color=ink)}
+            }
+            if(show.value && result.isNotEmpty()) Text(result,Modifier.align(Alignment.TopEnd).padding(14.dp),color=ink,fontSize=12.sp)
         }
     }
     Column(verticalArrangement=Arrangement.spacedBy(4.dp)) {

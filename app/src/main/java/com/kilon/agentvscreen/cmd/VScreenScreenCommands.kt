@@ -112,6 +112,8 @@ internal fun VScreenOffloadHandler.status(sid: String?, args: OffloadArgs): Nati
     if (d != null) {
         val fp = d.diagnostics()
         data.put("frame_pump", JSONObject()
+            .put("last_refresh",d.refreshResult)
+            .put("frame_source",if(fp.publishedVersion==d.lastScopedVersion) "scoped_compositor" else "image_reader")
             .put("callback_count", fp.callbackCount)
             .put("acquire_success_count", fp.acquireSuccessCount)
             .put("acquire_null_count", fp.acquireNullCount)

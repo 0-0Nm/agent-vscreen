@@ -24,6 +24,15 @@ internal object VScreenDisplayHealth {
     fun unparkRecovered(current: PublishedFrame, baseline: PublishedFrame, notBeforeMs: Long): Boolean =
         current.version > baseline.version && current.convertedAtMs >= notBeforeMs
 
+    fun freshDelivery(received:Long, converted:Long, since:Long) =
+        received > 0 && received >= since && converted >= received
+
+    fun mayRefresh(ageMs:Long, elapsed:Long, parked:Boolean, released:Boolean, owned:Boolean) =
+        owned && !parked && !released && (ageMs < 0 || ageMs >= 2000) && elapsed >= 2500
+
+    fun mayCommit(expected:Long, current:Long, received:Long, start:Long, sameGeometry:Boolean) =
+        expected == current && received < start && sameGeometry
+
     enum class PreActionBlock { NONE, USER_STOPPED, TAKEOVER, STALE_GENERATION, REREAD }
 
     /** Pure ordering contract for the checks that must precede the wake/action gate. */

@@ -367,6 +367,7 @@ class VScreenDisplay private constructor(
             synchronized(frameLock) {
                 val publishedAt = SystemClock.elapsedRealtime()
                 latestRaw = exact
+                lastScopedVersion = -1L
                 latestTurn = turn
                 latestReceivedAtMs = lastFrameAtMs
                 latestConvertedAtMs = publishedAt
@@ -389,6 +390,33 @@ class VScreenDisplay private constructor(
     }
 
     private val frameLock = Any()
+    private val lastProbe = java.util.concurrent.atomic.AtomicLong(-3000L)
+    @Volatile internal var lastScopedVersion = -1L
+        private set
+    @Volatile internal var refreshResult = "none"
+        private set
+    internal fun refreshIfStale(age:Long, owned:()->Boolean, capture:()->Bitmap?):Boolean {
+        val stamp = SystemClock.elapsedRealtime()
+        val prior = lastProbe.get()
+        if (!VScreenDisplayHealth.mayRefresh(age,stamp-prior,parked,released,owned()) || !lastProbe.compareAndSet(prior,stamp)) return false
+        val before = _frameVersion.value
+        val turn = bufferTurn
+        val rot = rotation
+        refreshResult = "checking"
+        val frame = try { capture() } catch (_:Exception) { null }
+        if (frame==null) { refreshResult="unconfirmed";return false }
+        if (!owned()) {frame.recycle();refreshResult="scope_changed";return false}
+        return synchronized(frameLock) {
+            val same = !released && !parked && turn==bufferTurn && rot==rotation && frame.width==width && frame.height==height
+            if (!VScreenDisplayHealth.mayCommit(before,_frameVersion.value,lastFrameAtMs,stamp,same)) {
+                frame.recycle();refreshResult="superseded";false
+            } else {
+                latestRaw=frame;latestTurn=turn;latestReceivedAtMs=stamp;latestConvertedAtMs=SystemClock.elapsedRealtime()
+                lastScopedVersion=before+1;refreshResult="scoped_compositor";_frameVersion.value=before+1
+                true
+            }
+        }
+    }
 
     private fun publishedFrameState(): VScreenDisplayHealth.PublishedFrame = synchronized(frameLock) {
         VScreenDisplayHealth.PublishedFrame(_frameVersion.value, latestConvertedAtMs)
@@ -439,7 +467,7 @@ class VScreenDisplay private constructor(
             pumpCounters.publish.get(), lastFrameAtMs, latestConvertedAtMs)
     }
 
-    fun park(): Boolean {
+    @Synchronized fun park(): Boolean {
         if (released || parked) return parked
         val ok = if (shellOwned) VScreenRemoteDisplay.park(displayId).isSuccess
         else runCatching { virtualDisplay?.surface = null; virtualDisplay != null }.getOrDefault(false)
@@ -449,29 +477,29 @@ class VScreenDisplay private constructor(
     }
 
     /** Give the surface back and wait (max ~3 s) for the first new frame. Returns a short note. */
-    fun unpark(): String {
+    @Synchronized fun unpark(): String {
         if (!parked || released) { parked = false; return "副屏在运行" }
         val t0 = SystemClock.elapsedRealtime()
         val baseline = publishedFrameState()
         fun attach(): Boolean = if (shellOwned) VScreenRemoteDisplay.setSurface(displayId, reader.surface).isSuccess
-            else runCatching { virtualDisplay?.surface = reader.surface; true }.getOrDefault(false)
+            else runCatching { virtualDisplay?.surface = reader.surface; virtualDisplay != null }.getOrDefault(false)
         var ok = attach()
-        parked = false
+        parked = !ok
         boost(3_000)
         val deadline = t0 + 3_000
         var halfRetried = false
         var published = publishedFrameState()
-        while (SystemClock.elapsedRealtime() < deadline && !VScreenDisplayHealth.unparkRecovered(published, baseline, t0)) {
-            if (!halfRetried && SystemClock.elapsedRealtime() - t0 > 1_500) { halfRetried = true; ok = attach() || ok }
+        while (!released && SystemClock.elapsedRealtime() < deadline && (!ok || latestReceivedAtMs < t0 || !VScreenDisplayHealth.unparkRecovered(published, baseline, t0))) {
+            if (!halfRetried && SystemClock.elapsedRealtime() - t0 > 1_500) { halfRetried = true; ok = attach() || ok; parked = !ok }
             Thread.sleep(50)
             published = publishedFrameState()
         }
-        val woke = VScreenDisplayHealth.unparkRecovered(published, baseline, t0)
+        val woke = ok && VScreenDisplayHealth.unparkRecovered(published, baseline, t0) && latestReceivedAtMs >= t0
         devilFrame(DevilLog.Event.RESUME, if (woke) 2L else if (ok) 1L else 0L)
         return when {
             woke -> "副屏刚从省电暂停中恢复（${SystemClock.elapsedRealtime() - t0}ms），页面保留；应用可能刚回到前台，先 read 确认"
             ok -> "副屏已从省电暂停中恢复，但还没收到新画面（静止页面可能不重绘）；先 read 确认"
-            else -> "副屏从省电暂停恢复失败：画面可能不更新。用 release 后重新 launch"
+            else -> "未重新连接画面，保留暂停状态，下一次 act 将重试"
         }
     }
 
@@ -523,8 +551,8 @@ class VScreenDisplay private constructor(
         val converted = latestConvertedAtMs
         FrameSample(
             b, _frameVersion.value,
-            freshSinceMs?.let { converted >= it } ?: false,
-            (now - converted).coerceAtLeast(0L), converted, latestReceivedAtMs,
+            freshSinceMs?.let { VScreenDisplayHealth.freshDelivery(latestReceivedAtMs, converted, it) } ?: false,
+            (now - latestReceivedAtMs).coerceAtLeast(0L), converted, latestReceivedAtMs,
         )
     }
 

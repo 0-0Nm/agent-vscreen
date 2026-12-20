@@ -7,6 +7,26 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DisplayHealthGuardTest {
+    @Test fun oldImageConvertedLateIsNotFresh() {
+        assertFalse(VScreenDisplayHealth.freshDelivery(95,120,100))
+        assertTrue(VScreenDisplayHealth.freshDelivery(101,120,100))
+        assertFalse(VScreenDisplayHealth.freshDelivery(0,120,100))
+    }
+    @Test fun onlyRefreshStaleOwnedLiveDisplay() {
+        assertTrue(VScreenDisplayHealth.mayRefresh(140000,3000,false,false,true))
+        assertTrue(VScreenDisplayHealth.mayRefresh(-1,3000,false,false,true))
+        assertFalse(VScreenDisplayHealth.mayRefresh(1999,3000,false,false,true))
+        assertFalse(VScreenDisplayHealth.mayRefresh(5000,2400,false,false,true))
+        assertFalse(VScreenDisplayHealth.mayRefresh(5000,3000,true,false,true))
+        assertFalse(VScreenDisplayHealth.mayRefresh(5000,3000,false,true,true))
+        assertFalse(VScreenDisplayHealth.mayRefresh(5000,3000,false,false,false))
+    }
+    @Test fun neverReplaceNewerOrRotatedFrame() {
+        assertTrue(VScreenDisplayHealth.mayCommit(7,7,200,300,true))
+        assertFalse(VScreenDisplayHealth.mayCommit(7,8,200,300,true))
+        assertFalse(VScreenDisplayHealth.mayCommit(7,7,300,300,true))
+        assertFalse(VScreenDisplayHealth.mayCommit(7,7,200,300,false))
+    }
     @Test fun offDisplayNeverAllowsInjection() {
         assertFalse(VScreenDisplayHealth.actionMayInject(stateKnown = true, displayOn = false))
     }

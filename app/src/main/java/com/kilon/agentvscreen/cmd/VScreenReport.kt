@@ -167,13 +167,23 @@ private val snapPool = java.util.concurrent.Executors.newCachedThreadPool { r ->
  *  - The accessibility walk and the foreground lookup run in parallel with the OCR.
  *  - If the picture changed while it was being read (a page still fading in), it is read once more.
  */
-internal fun VScreenOffloadHandler.snapshot(d: VScreenDisplay, freshMs: Long = 100L): Snap {
+internal fun VScreenOffloadHandler.snapshot(d: VScreenDisplay, freshMs: Long = 100L, reportOwner:String?=null): Snap {
     VScreenPerception.ensure(d)
     var attempt = 0
     while (true) {
         val t0 = SystemClock.elapsedRealtime()
         d.requestFreshFrame()
-        val sample = d.awaitFrameAfterInfo(t0, freshMs)
+        val first = d.awaitFrameAfterInfo(t0, freshMs)
+        val sample = if (attempt==0 && reportOwner!=null && first?.fresh!=true && (first==null || first.ageMs>=2000L)) {
+            fun owned():Boolean {
+                val st=BackgroundOperation.state.value
+                return !st.userStopped && st.takeoverSessionId==null && st.ownerSessionId==reportOwner &&
+                    st.generation==d.generation && BackgroundOperation.previewDisplayFor(reportOwner)===d
+            }
+            d.refreshIfStale(first?.ageMs ?: -1L,::owned) { LayoutInspector.refreshReport(reportOwner,d) }
+            if (!owned()) throw BackgroundOperation.ActionError("STALE_SCREEN","副屏归属或接管状态已变，未返回画面")
+            d.awaitFrameAfterInfo(t0,0)
+        } else first
         val a11yF = snapPool.submit<List<RawEl>> { runCatching { a11yRaw(d) }.getOrDefault(emptyList()) }
         val actF = snapPool.submit<String?> { runCatching { VScreenShell.topActivity(d.displayId) }.getOrNull() }
         var reused = false
@@ -419,8 +429,19 @@ internal fun VScreenOffloadHandler.fourBlocks(sid: String, d: VScreenDisplay, do
     // v0.5: the recording-track work (decoding frames for 【这段时间】 and the sheet) runs while the screen is read.
     val picF = REPORT_POOL.submit<Pair<List<String>, Boolean>> { runCatching { pictureFacts(d, from, now) }.getOrElse { listOf("（读不到录屏：${it.message}）") to false } }
     val cellsF = REPORT_POOL.submit<List<Pair<Long, Bitmap>>> { runCatching { pickTrack(d.displayId, from, now, Report.MAX_CELLS) }.getOrDefault(emptyList()) }
-    val snap = snapshot(d)
-    VScreenDisplayHealth.cachedFrameNote(snap.frame != null, snap.frameFresh, snap.frameAgeMs)?.let { attention += "$it；先 read/重试确认" }
+    val snap = snapshot(d,reportOwner=sid)
+    if(!snap.frameFresh) {
+        val pump=d.diagnostics()
+        val why=when {
+            d.parked -> "副屏已暂停"
+            !pump.threadAlive -> "采集线程已停止"
+            pump.convertFailureLastAtMs > pump.publishLastAtMs -> "画面转换失败"
+            pump.acquireFailureLastAtMs > pump.publishLastAtMs -> "读取图像失败"
+            pump.pendingPresent -> "待转换帧尚未发布"
+            else -> "静止页面可能不重绘，不能仅凭帧龄认定冻结"
+        }
+        VScreenDisplayHealth.cachedFrameNote(snap.frame != null,false,snap.frameAgeMs)?.let { attention += "$it；$why。用空 act 复核" }
+    }
     val (picLines, changed) = runCatching { picF.get(5, java.util.concurrent.TimeUnit.SECONDS) }.getOrDefault(emptyList<String>() to false)
     val cells = runCatching { cellsF.get(5, java.util.concurrent.TimeUnit.SECONDS) }.getOrDefault(emptyList())
     val words = wordFacts(d, from, System.currentTimeMillis())
@@ -439,6 +460,7 @@ internal fun VScreenOffloadHandler.fourBlocks(sid: String, d: VScreenDisplay, do
     sb.append("\n【这段时间】\n")
     since.lines.forEach { sb.append(it).append('\n') }
     sb.append("\n【现在】 ").append(snap.activity ?: "（副屏上没有应用）").append("  副屏 ${d.width}x${d.height}")
+    if (snap.frameFresh && snap.version == d.lastScopedVersion && snap.version>0) sb.append("  已按需刷新副屏")
     if (pic != null) sb.append("  图 ").append(pic).append(if (since.changed) "（左/上是现在，旁边是这段时间的拼图）" else "")
     sb.append('\n')
     appendElements(sb, els, prev?.takeIf { it.generation == d.generation }, fullList, snap.items == null)

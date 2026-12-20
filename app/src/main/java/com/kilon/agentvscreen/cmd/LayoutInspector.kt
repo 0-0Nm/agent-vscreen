@@ -98,7 +98,25 @@ internal object LayoutInspector {
         !data.optBoolean("contains_password", true) && !data.optBoolean("truncated", true) &&
         data.optString("alignment") in transientFrameReasons + "BEST_EFFORT"
 
-    private fun captureOnDemand(d: VScreenDisplay, before: LayoutSnapshot, sameScope: () -> Boolean): LayoutSnapshot {
+    // Report only: never evict a user's saved layout or promote a cached image.
+    internal fun refreshReport(session:String,d:VScreenDisplay): Bitmap? {
+        val pkg=VScreenShell.topPackage(d.displayId) ?: return null
+        val act=VScreenShell.topActivity(d.displayId) ?: return null
+        val rot=d.rotation; val turn=d.bufferTurn
+        fun allowed():Boolean {
+            val s=BackgroundOperation.state.value
+            return s.ownerSessionId==session && s.generation==d.generation && s.displayId==d.displayId &&
+                !s.userStopped && s.takeoverSessionId==null && !d.parked && !d.released &&
+                BackgroundOperation.previewDisplayFor(session)===d && d.rotation==rot && d.bufferTurn==turn &&
+                VScreenStore.ruleFor(pkg)!=VScreenStore.Rule.BLOCK && VScreenShell.topPackage(d.displayId)==pkg &&
+                VScreenShell.topActivity(d.displayId)==act
+        }
+        if(!allowed())return null
+        val tree=captureExisting(d,200,20,::allowed,false)
+        if (!safeTree(tree.data) || tree.data.optString("alignment") !in setOf("CACHED_FRAME","NO_FRAME")) return null
+        return captureOnDemand(d,tree,::allowed,false).bitmap
+    }
+    private fun captureOnDemand(d: VScreenDisplay, before: LayoutSnapshot, sameScope: () -> Boolean, retain:Boolean=true): LayoutSnapshot {
         val old = before.data
         val w = old.optInt("width"); val h = old.optInt("height")
         if (w !in 100..4096 || h !in 100..4096 || w != d.inputWidth || h != d.inputHeight || !sameScope()) return before
@@ -122,7 +140,7 @@ internal object LayoutInspector {
         if (bounds.outMimeType != "image/png" || bounds.outWidth != w || bounds.outHeight != h) return before
         if (!sameScope() || d.virtualCaptureName() != name || lookup() != id) return before
         // Re-read the scoped tree after the new frame; never attach a different page or window tree.
-        val after = captureExisting(d, 200, 20, sameScope)
+        val after = captureExisting(d, 200, 20, sameScope,retain)
         try {
             val data = after.data
             if (!safeTree(data) || data.optString("targetPackage") != old.optString("targetPackage") ||
@@ -140,7 +158,7 @@ internal object LayoutInspector {
                 .put("frame_received_at_ms", capturedAt).put("frame_converted_at_ms", capturedAt)
                 .put("frame_age_ms", SystemClock.elapsedRealtime() - capturedAt).put("frame_width", w).put("frame_height", h)
             com.kilon.agentvscreen.host.DevilLog.layout(d.displayId, data.optJSONArray("nodes")?.length() ?: 0, false, "BEST_EFFORT")
-            return LayoutSnapshot(data, picture).also { rememberSnapshot(it) }
+            return LayoutSnapshot(data, picture).also { if(retain) rememberSnapshot(it) }
         } finally { after.bitmap?.recycle() }
     }
 
@@ -202,7 +220,9 @@ internal object LayoutInspector {
         return java.security.MessageDigest.getInstance("SHA-256").digest(payload.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it.toInt() and 255) }
     }
-    private fun captureExisting(d: VScreenDisplay, maxNodes: Int, maxDepth: Int, stillAllowed: () -> Boolean): LayoutSnapshot {
+    private fun captureExisting(d:VScreenDisplay,maxNodes:Int,maxDepth:Int,stillAllowed:()->Boolean):LayoutSnapshot =
+        captureExisting(d,maxNodes,maxDepth,stillAllowed,true)
+    private fun captureExisting(d: VScreenDisplay, maxNodes: Int, maxDepth: Int, stillAllowed: () -> Boolean, retain:Boolean): LayoutSnapshot {
             if (d.displayId <= 0) throw ActionError("INVALID_DISPLAY", "布局检查器只允许自有副屏")
             val start = SystemClock.elapsedRealtime()
             val pkg = VScreenShell.topPackage(d.displayId)
@@ -241,7 +261,7 @@ internal object LayoutInspector {
             // Suppress pictures for password nodes or a truncated tree (a password node could be outside the budget).
             // Other apps' windows/keyboard could be visible; only allow a picture for exclusively target-owned roots.
             var picture: Bitmap? = null
-            if (LayoutInspectorPolicy.allowScreenshot(sensitive, truncated, exclusivelyTargetOwned) && frame != null) {
+            if (retain && LayoutInspectorPolicy.allowScreenshot(sensitive, truncated, exclusivelyTargetOwned) && frame != null) {
                 picture = runCatching { frame.bitmap.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull()
             }
             // Copying can overlap a publish or target transition. Do not certify old frame coordinates.
@@ -255,7 +275,7 @@ internal object LayoutInspector {
             if (frame != null && frame.version != d.frameVersion.value) alignment = "FRAME_CHANGED_DURING_CAPTURE"
             if (frame != null && SystemClock.elapsedRealtime() - frame.convertedAtMs > LayoutInspectorPolicy.MAX_FRAME_AGE_MS && alignment == "BEST_EFFORT") alignment = "CACHED_FRAME"
             if (!exclusivelyTargetOwned) alignment = "MIXED_WINDOWS"
-            if (picture == null && alignment == "BEST_EFFORT") alignment = "NO_FRAME_COPY"
+            if (retain && picture == null && alignment == "BEST_EFFORT") alignment = "NO_FRAME_COPY"
             tree.put("snapshot_id", UUID.randomUUID().toString()).put("display_id", d.displayId).put("generation", d.generation)
                 .put("read_only", true).put("activity", activityBefore ?: JSONObject.NULL).put("source", "native_accessibility").put("tree_started_at_ms", start).put("tree_finished_at_ms", end)
                 .put("width", w).put("height", h).put("input_width", iw).put("input_height", ih).put("rotation", rotation * 90).put("frame_turn", turn)
@@ -271,6 +291,6 @@ internal object LayoutInspector {
             // Coordinates belong to the captured tree even when a picture cannot be trusted.
             tree.put("wireframe_enabled", iw > 0 && ih > 0 && iw == w && ih == h)
             com.kilon.agentvscreen.host.DevilLog.layout(d.displayId, a.length(), truncated, alignment)
-            return LayoutSnapshot(tree, picture).also { rememberSnapshot(it) }
+            return LayoutSnapshot(tree, picture).also { if(retain) rememberSnapshot(it) }
     }
 }
