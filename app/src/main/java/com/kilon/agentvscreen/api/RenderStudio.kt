@@ -80,9 +80,12 @@ internal object RenderStudio {
                     if (paused() || web !== v || !ready) {fail("RENDER_NOT_READY");return}
                     try {
                         val b = Bitmap.createBitmap(v.width,v.height,Bitmap.Config.ARGB_8888)
-                        val canvas = Canvas(b);canvas.drawColor(Color.WHITE);v.draw(canvas)
+                        val canvas = Canvas(b);canvas.drawColor(Color.WHITE)
+                        // A detached WebView has no ViewGroup to offset its canvas by scrollX/Y.
+                        canvas.translate(-v.scrollX.toFloat(),-v.scrollY.toFloat())
+                        v.draw(canvas)
                         latest=b
-                        future.complete(Reply(detail+"revision=$rev viewport=${width}x${height}dp image=${b.width}x${b.height}px errors=$errors · 离屏软件绘制，不代表 GPU 或帧率",b))
+                        future.complete(Reply(detail+"revision=$rev viewport=${width}x${height}dp image=${b.width}x${b.height}px offsetPx=${v.scrollX},${v.scrollY} errors=$errors · 离屏软件绘制，不代表 GPU 或帧率",b))
                     } catch (_: Exception) {fail("CAPTURE_FAILED")}
                 }
                 main.removeCallbacks(expire);main.postDelayed(expire,300000L)
