@@ -436,7 +436,7 @@ internal fun VScreenOffloadHandler.fourBlocks(sid: String, d: VScreenDisplay, do
             d.parked -> "副屏已暂停"
             !pump.threadAlive -> "采集线程已停止"
             pump.convertFailureLastAtMs > pump.publishLastAtMs -> "画面转换失败"
-            pump.acquireFailureLastAtMs > pump.publishLastAtMs -> "读取图像失败"
+            pump.acquireFailureCount > 0 && pump.acquireLastAtMs > pump.lastFrameAtMs && pump.acquireLastAtMs > pump.publishLastAtMs -> "读取图像失败"
             pump.pendingPresent -> "待转换帧尚未发布"
             else -> "静止页面可能不重绘，不能仅凭帧龄认定冻结"
         }
