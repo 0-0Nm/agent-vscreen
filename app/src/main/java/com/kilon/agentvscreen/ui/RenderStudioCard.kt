@@ -33,19 +33,21 @@ internal fun RenderStudioCard(active: Boolean) {
     LaunchedEffect(active) {
         if (active) image = RenderStudio.latest
     }
-    fun submit(input: () -> List<String>) {
+    fun submit(zip: (() -> ByteArray)?=null, input: () -> List<String>) {
         if (busy) return
         busy=true;state="正在生成预览…"
         scope.launch {
             try {
-                val res = withContext(Dispatchers.IO) { RenderStudio.execute(ctx,"/local",input()) }
+                val res = withContext(Dispatchers.IO) { val a=input()
+                    if(zip!=null) RenderStudio.execute(ctx,"/local",a,zip())
+                    else RenderStudio.execute(ctx,"/local",a) }
                 image=RenderStudio.latest
                 state=when(res.text){
                     "RENDER_OWNED" -> "AI 正在使用工作台，可查看最新画面或先释放。"
                     "RENDER_IDLE" -> "尚未打开页面"
                     else -> res.text
                 }
-            } catch (_: Exception) {state="无法读取，请选用 6 MiB 内的 UTF-8 单文件 HTML。"} finally {busy=false}
+            } catch (_: Exception) {state="无法读取，请选用 6 MiB 内的 HTML 或工程 ZIP。"} finally {busy=false}
         }
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -58,6 +60,15 @@ internal fun RenderStudioCard(active: Boolean) {
             listOf("open",html)
         }
     }
+    val zipPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if(uri!=null) submit(zip={
+            val bytes=ByteArrayOutputStream();val buf=ByteArray(16384)
+            requireNotNull(ctx.contentResolver.openInputStream(uri)).use { stream ->
+                while(true){val n=stream.read(buf);if(n<0)break;require(bytes.size()+n<=RenderPolicy.LIMIT);bytes.write(buf,0,n)}
+            }
+            bytes.toByteArray()
+        }) { listOf("open","zip") }
+    }
     val colors = MaterialTheme.colorScheme
     val dark = colors.surface.luminance() < 0.4f
     val accent = if (dark) Color(0xFF76E5CD) else colors.primary
@@ -67,7 +78,7 @@ internal fun RenderStudioCard(active: Boolean) {
     Surface(Modifier.fillMaxWidth(), color = colors.background) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("本地预览", style = MaterialTheme.typography.headlineSmall)
-            Text("单页 HTML 与 AI 快照 · 独立于副屏",
+            Text("HTML、工程 ZIP 与 AI 快照 · 独立于副屏",
                 style = MaterialTheme.typography.bodyMedium)
             Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), color = colors.surfaceContainer) {
                 Box(Modifier.fillMaxWidth().heightIn(min = 210.dp).padding(8.dp), contentAlignment = Alignment.Center) {
@@ -89,7 +100,7 @@ internal fun RenderStudioCard(active: Boolean) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = gap) {
                 Button(onClick = { picker.launch(arrayOf("text/html")) }, enabled = !busy,
                     modifier = Modifier.weight(1f), contentPadding = inset,
-                    colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = onAccent)) { Text("选文件") }
+                    colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = onAccent)) { Text("单页 HTML") }
                 OutlinedButton(onClick = { submit { listOf("demo") } }, enabled = !busy,
                     modifier = Modifier.weight(1f), contentPadding = inset,
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = accent)) { Text("示例") }
@@ -104,7 +115,8 @@ internal fun RenderStudioCard(active: Boolean) {
                 }, modifier = Modifier.weight(1f), contentPadding = inset,
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = accent)) { Text("最近画面") }
             }
-            Text("仅打开可信的单文件（≤ 6 MiB）。重新渲染使用已读入的内容。", style = MaterialTheme.typography.bodySmall,
+            OutlinedButton(onClick={zipPicker.launch(arrayOf("application/zip","application/x-zip-compressed"))},enabled=!busy,modifier=Modifier.fillMaxWidth()) {Text("打开工程 ZIP")}
+            Text("仅打开可信内容。ZIP 根目录含 index.html，最多 64 个文件，解压后共 ≤ 6 MiB。重新渲染会清除临时样式。", style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant)
             TextButton(onClick = { confirmRelease = true }, enabled = !busy,
                 modifier = Modifier.fillMaxWidth(), contentPadding = inset,

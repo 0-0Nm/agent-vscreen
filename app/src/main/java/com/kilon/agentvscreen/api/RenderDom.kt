@@ -2,11 +2,13 @@ package com.kilon.agentvscreen.api
 
 /** Only fixed verbs; arguments are JSON data, never interpolated as JS source. */
 internal object RenderDom {
-    val verbs=setOf("tree","inspect","tap","swipe","input","wait","console")
+    val verbs=setOf("tree","inspect","tap","swipe","input","wait","console","patch","undo")
     fun valid(a:List<String>):Boolean {
         fun sel() = a.getOrNull(1)?.let { it.isNotBlank() && it.length<=256 } == true
         fun coords() = a.drop(1).all { (it.toIntOrNull() ?: -1) in 0..4096 }
         return when(a.firstOrNull()) {
+            "undo" -> a.size==1
+            "patch" -> a.size==4 && sel() && a[2] in setOf("border-radius","padding","margin","gap","font-size","line-height","letter-spacing","font-weight","width","height","max-width","min-height","color","background-color","opacity","border-color") && a[3].length in 1..80 && a[3].matches(Regex("[a-zA-Z0-9 .%#,+()-]+")) && !a[3].contains("url",true)
             "tree" -> a.size==1 || a.size==2 && (a[1].toIntOrNull() ?: -1) in 1..100
             "inspect" -> a.size==2 && sel()
             "tap" -> (a.size==2 && sel()) || (a.size==3 && coords())
@@ -32,11 +34,26 @@ internal object RenderDom {
             if(nodes.length===limit)return ok({nodes,truncated:true});nodes.push(info(n))}
           return ok({nodes,truncated:seen>=2500});
         }
+        if(op==='undo'){
+          const history=window.__atvsxEdits;if(!Array.isArray(history)||!history.length)return fail('NO_EDITS');
+          const h=history[history.length-1];if(!h.el.isConnected||h.el.getAttribute('style')!==h.after)return fail('EDIT_CONFLICT');
+          if(h.before===null)h.el.removeAttribute('style');else h.el.setAttribute('style',h.before);history.pop();
+          return ok({kind:'undo',node:info(h.el),depth:history.length});
+        }
         const byPoint=op==='swipe'||(op==='tap'&&a.length===3);
         let x=Number(q),y=Number(value),el;
         if(byPoint){if(x>=W||y>=H)return fail('OUT_OF_VIEW');el=document.elementFromPoint(x,y)}
         else {const matches=document.querySelectorAll(q);if(matches.length>1)return fail('AMBIGUOUS');el=matches[0]}
         if(!el)return fail('NOT_FOUND');
+        if(op==='patch'){
+          if(!(el instanceof HTMLElement)||!CSS.supports(value,a[3]))return fail('INVALID_STYLE');
+          const history=window.__atvsxEdits||(window.__atvsxEdits=[]);
+          if(!Array.isArray(history)||history.length>=32)return fail('EDIT_LIMIT');
+          const before=el.getAttribute('style'),prev=getComputedStyle(el).getPropertyValue(value);
+          el.style.setProperty(value,a[3],'important');const after=el.getAttribute('style');
+          if(after===before)return fail('UNCHANGED');history.push({el,before,after});
+          return ok({kind:'patch',property:value,previous:prev,computed:getComputedStyle(el).getPropertyValue(value),node:info(el),depth:history.length});
+        }
         if(op==='inspect'){
           const s=getComputedStyle(el);return ok({node:info(el),style:{color:s.color,background:s.backgroundColor,font:s.fontSize,padding:s.padding,radius:s.borderRadius,display:s.display,opacity:s.opacity}})
         }

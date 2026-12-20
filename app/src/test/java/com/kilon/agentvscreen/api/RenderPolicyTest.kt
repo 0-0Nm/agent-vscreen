@@ -2,6 +2,30 @@ package com.kilon.agentvscreen.api
 import org.junit.Assert.*
 import org.junit.Test
 class RenderPolicyTest {
+    @Test fun patchValidation(){
+        assertTrue(RenderDom.valid(listOf("patch","#demo","border-radius","20px")))
+        assertTrue(RenderDom.valid(listOf("undo")))
+        assertFalse(RenderDom.valid(listOf("patch","#demo","color","red;display:none")))
+        assertFalse(RenderDom.valid(listOf("patch","#demo","background-image","url(x)")))
+        assertFalse(RenderDom.valid(listOf("patch","#demo","opacity")))
+    }
+    private fun archive(vararg names:String):ByteArray {
+        val b=java.io.ByteArrayOutputStream()
+        java.util.zip.ZipOutputStream(b).use { stream -> names.forEach {
+            stream.putNextEntry(java.util.zip.ZipEntry(it));stream.write("ok".toByteArray());stream.closeEntry()
+        } }
+        return b.toByteArray()
+    }
+    @Test fun projectBundle(){
+        val p=RenderProject.zip(archive("index.html","ui/main.css","app.js"))
+        assertEquals(3,p.files.size);assertEquals("ok",p.html)
+        assertEquals("abc",RenderProject.text("""{"index.html":"abc"}""").html)
+        for(bad in listOf("../x.js","a/../x.css","/root.js","a%2fb.js","https://example.com/x.js","x.apk")){
+            assertTrue(runCatching{RenderProject.zip(archive("index.html",bad))}.isFailure)
+        }
+        assertTrue(runCatching{RenderProject.zip(archive("not-index.html"))}.isFailure)
+        assertTrue(runCatching{RenderProject.zip(archive("index.html",*(1..64).map{"f$it.js"}.toTypedArray()))}.isFailure)
+    }
     @Test fun domArgumentBounds() {
         assertTrue(RenderDom.valid(listOf("tree")))
         assertTrue(RenderDom.valid(listOf("tree","100")))
