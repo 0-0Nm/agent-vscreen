@@ -24,7 +24,10 @@ import kotlinx.coroutines.withContext
 
 @Composable
 internal fun RenderStudioCard(active: Boolean, canApprove: () -> Boolean) {
-    val ctx = LocalContext.current.applicationContext
+    val context=LocalContext.current
+    val ctx = context.applicationContext
+    val floating by CanvasFloat.showing.collectAsState()
+    var floatNote by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     var confirmRelease by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -75,7 +78,21 @@ internal fun RenderStudioCard(active: Boolean, canApprove: () -> Boolean) {
     val inset = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
     Surface(Modifier.fillMaxWidth(), color = colors.background) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("本地预览", style = MaterialTheme.typography.headlineSmall)
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                Text("本地预览",Modifier.weight(1f),style=MaterialTheme.typography.headlineSmall)
+                OutlinedButton(onClick={
+                    when {
+                        !canApprove() -> floatNote="请回到手机主屏操作浮窗"
+                        floating -> {CanvasFloat.hide();floatNote="已隐藏，预览和授权不变"}
+                        !android.provider.Settings.canDrawOverlays(ctx) -> {
+                            floatNote="允许悬浮窗权限后，请返回再点一次。"
+                            runCatching { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,android.net.Uri.parse("package:"+ctx.packageName))) }
+                        }
+                        else -> floatNote=CanvasFloat.show()
+                    }
+                }){ Text(if(floating) "隐藏浮窗" else "悬浮预览") }
+            }
+            if(floatNote.isNotBlank()) Text(floatNote,style=MaterialTheme.typography.bodySmall,color=accent)
             Text("HTML、工程 ZIP 与 AI 快照 · 独立于副屏",
                 style = MaterialTheme.typography.bodyMedium)
             Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), color = colors.surfaceContainer) {

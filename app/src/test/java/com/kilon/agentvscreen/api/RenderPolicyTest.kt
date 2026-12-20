@@ -2,6 +2,12 @@ package com.kilon.agentvscreen.api
 import org.junit.Assert.*
 import org.junit.Test
 class RenderPolicyTest {
+    @Test fun floatStaysInReach(){
+        val b=com.kilon.agentvscreen.ui.CanvasBounds
+        assertEquals(0,b.clamp(-5,320,220));assertEquals(100,b.clamp(300,320,220));assertEquals(0,b.clamp(10,200,220))
+        assertEquals(0,b.edge(1,320,200));assertEquals(120,b.edge(95,320,200))
+        assertEquals(0L,b.seconds(100,150));assertEquals(1L,b.seconds(1001,1000));assertEquals(60L,b.seconds(60000,0))
+    }
     @Test fun namedGrantRequiresApprovalAndCannotReplacePage(){
         var now=0L;val g=PreviewGrant{now}
         assertNull(g.request("default",1));val t=g.request("design",1)!!

@@ -27,6 +27,8 @@
 
     <uses-sdk tools:overrideLibrary="rikka.shizuku.api,rikka.shizuku.provider,rikka.shizuku.shared,rikka.shizuku.aidl" />
 
+    <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
+
     <application
         android:name=".host.VScreenApp"
         android:label="ATVSX"
@@ -46,6 +48,9 @@
             </intent-filter>
         </activity>
 
+        <activity android:name=".ui.PreviewConsentActivity" android:exported="false"
+            android:excludeFromRecents="true" android:noHistory="true" android:taskAffinity="${applicationId}.consent"
+            android:theme="@android:style/Theme.Material.Dialog.Alert" />
         <activity
             android:name=".ui.FullscreenActivity"
             android:exported="false"

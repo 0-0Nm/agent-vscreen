@@ -115,6 +115,7 @@ class HostService : Service() {
         BackgroundOperation.setEnabled(true)
         server = ApiServer(applicationContext).also { it.onChange = { renotify() }; it.start(ApiConfig.port) }
         Overlay.attach(applicationContext)
+        com.kilon.agentvscreen.ui.CanvasFloat.attach(this)
         Presence.start(applicationContext)
         A11yHeal.maybeHeal(applicationContext, "service start")
         Tailnet.sync(applicationContext)
@@ -229,6 +230,7 @@ class HostService : Service() {
         runCatching { getSystemService(NotificationManager::class.java)?.cancel(REVIEW_NOTE_ID) }
         Tailnet.stop()
         runCatching { getSystemService(NotificationManager::class.java)?.cancel(STOP_NOTE_ID) }
+        com.kilon.agentvscreen.ui.CanvasFloat.detach()
         Overlay.detach()
         Presence.stop()
         server?.onChange = null; server?.stop(); server = null
