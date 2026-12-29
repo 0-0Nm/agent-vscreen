@@ -59,6 +59,44 @@ class ScopedDumpTest {
         assertTrue(json.getBoolean("truncated"))
     }
 
+    @Test fun prettyBudgetUsesRuntimeLayoutAndUtf16AtExactBoundaries() {
+        val pkg = "p/中🚀"
+        val roots = List(101) { i ->
+            N(pkg, "$i: \"\\\n\t</tag>🚀\u0001\u2028", if (i == 2) "中".repeat(2049) else null,
+                resourceId = "p:id/$i", password = i % 7 == 4)
+        }
+        for (size in listOf(1, 2, 3, 4, 9, 10, 11, 99, 100, 101)) {
+            val prefix = roots.take(size)
+            fun dump(limit: Int) = ScopedDump.dump(prefix, pkg, 200, 20, limit)
+            val expected = dump(Int.MAX_VALUE).toString(2)
+            val exact = dump(expected.length)
+            assertEquals(size, exact.getInt("nodeCount"))
+            assertFalse(exact.getBoolean("truncated"))
+            assertEquals(expected, exact.toString(2))
+            val short = dump(expected.length - 1)
+            assertTrue(short.getBoolean("truncated"))
+            assertEquals(size - 1, short.getInt("nodeCount"))
+            assertEquals(size - 1, short.getJSONArray("nodes").length())
+        }
+    }
+
+    @Test fun rejectedChildStopsTraversalBeforeReadingDescendantsOrLaterRoots() {
+        val first = N("p", "one")
+        val third = N("p", "three")
+        fun roots(child: ScopedDumpNode) = listOf(first, N("p", "two", children = listOf(child)))
+        val full = ScopedDump.dump(roots(third), "p", 200, 20).toString(2)
+        val guarded = object : ScopedDumpNode by third {
+            override val children: List<ScopedDumpNode> get() = error("rejected child expanded")
+        }
+        val later = object : ScopedDumpNode by first {
+            override val packageName: String get() = error("visited after truncation")
+        }
+        val result = ScopedDump.dump(roots(guarded) + later, "p", 200, 20, full.length - 1)
+        assertTrue(result.getBoolean("truncated"))
+        assertEquals(2, result.getInt("nodeCount"))
+        assertEquals(2, result.getJSONArray("nodes").length())
+    }
+
     @Test fun previewBoundaryIsExplicit() {
         for (len in 2047..2049) {
             val s = "x".repeat(len - 1) + "…"
@@ -82,6 +120,27 @@ class ScopedDumpTest {
         val c = ScopedDump.capabilities()
         assertFalse(c.getBoolean("runtimeChecked"))
         assertEquals(2048, c.getJSONObject("native").getInt("fieldUtf16"))
+    }
+
+    @Test fun mixedTreePrefixAgreesWithFullSerialization() {
+        val roots = List(60) { index ->
+            N("p", if (index % 4 == 0) null else "🚀中\n".repeat(index),
+                contentDescription = "\"tab\t".repeat(index % 6), password = index % 9 == 0,
+                children = listOf(N("p", "leaf $index"), N("unrelated", "not included")))
+        }
+        val full = ScopedDump.dump(roots, "p", 200, 20, Int.MAX_VALUE)
+        val a = full.getJSONArray("nodes")
+        val lengths = IntArray(a.length() + 1)
+        for (size in a.length() downTo 0) {
+            full.put("nodeCount", size)
+            lengths[size] = full.toString(2).length
+            if (size > 0) a.remove(size - 1)
+        }
+        for (limit in listOf(1024, 4096, 16384, 32768, 65536)) {
+            val result = ScopedDump.dump(roots, "p", 200, 20, limit)
+            assertEquals(lengths.indexOfLast { it <= limit }, result.getInt("nodeCount"))
+            assertTrue(result.toString(2).length <= limit)
+        }
     }
 
     @Test fun emptyTreeIsRepresentable() {

@@ -74,6 +74,24 @@ internal object ScopedDump {
         fun envelope(): JSONObject = JSONObject().put("available", true).put("targetPackage", targetPackage)
             .put("nodes", nodes).put("nodeCount", nodes.length()).put("maxNodes", maxNodes)
             .put("maxDepth", maxDepth).put("truncated", truncated)
+        // Measure the first two candidates directly: JVM org.json may compact a singleton
+        // array, while Android need not. From the third entry on, the layout is stable.
+        var acceptedChars = 0L
+        // Keep the same nesting and a multi-key object, even on JVM. The difference
+        // between two and three entries includes the separator and all indentation.
+        val probe = JSONArray().put(JSONObject.NULL).put(JSONObject.NULL)
+        val wrapper = JSONObject().put("nodes", probe).put("pad", 0)
+        var baseChars = -1
+        fun candidateChars(item: JSONObject): Long {
+            val count = nodes.length() // item already appended; truncated is still false
+            if (count <= 2) return envelope().toString(2).length.toLong()
+            if (baseChars < 0) baseChars = wrapper.toString(2).length
+            probe.put(item)
+            val added = wrapper.toString(2).length - baseChars
+            probe.remove(2)
+            val countGrowth = count.toString().length - (count - 1).toString().length
+            return acceptedChars + added + countGrowth
+        }
         fun walk(n: ScopedDumpNode, parentId: Int?, depth: Int) {
             if (truncated || n.packageName != targetPackage) return
             if (nodes.length() >= maxNodes || depth > maxDepth) { truncated = true; return }
@@ -89,14 +107,14 @@ internal object ScopedDump {
                 putPreview(item, "text", n.text)
                 putPreview(item, "contentDescription", n.contentDescription)
             }
-            // Check the actual pretty-printed envelope before enqueueing: nodeCount must equal nodes.length().
             nodes.put(item)
-            val withinBudget = envelope().toString(2).length <= maxChars
-            if (!withinBudget) {
+            val chars = candidateChars(item)
+            if (chars > maxChars) {
                 nodes.remove(nodes.length() - 1)
                 truncated = true
                 return
             }
+            acceptedChars = chars
             if (depth >= maxDepth) { if (n.children.isNotEmpty()) truncated = true; return }
             // Budget is established before asking Android for children.
             for (child in n.children) walk(child, id, depth + 1)
