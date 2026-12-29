@@ -4,6 +4,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class FrameProbeTest {
+    @Test fun invalidCropsNeverFallBackToFullFrame() {
+        for (spec in listOf("cell:-1", "cell:16", "cell:", "0", "Cell:0", "cell:01"))
+            assertNull(FrameProbe.duration(listOf("frame-peak", "500", spec)))
+        assertNull(FrameProbe.duration(listOf("frame-watch", "500", "cell:0")))
+        assertEquals(500L, FrameProbe.duration(listOf("frame-peak", "500", "cell:15"))!!)
+    }
+    @Test fun oddImageIsPartitionedOnce() {
+        val covered = IntArray(101*57)
+        for (i in 0..15) {
+            val a = FrameProbe.bounds(i, 101, 57)
+            for (y in a[1] until a[3]) for (x in a[0] until a[2]) covered[y*101+x]++
+        }
+        assertTrue(covered.all { it == 1 })
+        assertArrayEquals(intArrayOf(75,42,101,57), FrameProbe.bounds(15,101,57))
+    }
     @Test fun peakRequiresExplicitDurationAndNamedSession() {
         assertNull(FrameProbe.duration(listOf("frame-peak")))
         assertNull(FrameProbe.duration(listOf("frame-peak", "3001")))

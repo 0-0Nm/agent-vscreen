@@ -15,11 +15,19 @@ internal object FrameProbe {
     private val gate = Semaphore(1)
     fun duration(args: List<String>): Long? = when (args.firstOrNull()) {
         "frame-info" -> if (args.size == 1) 0L else null
-        "frame-peak", "frame-watch" -> args.singleDuration()
+        "frame-watch" -> args.singleDuration()
+        "frame-peak" -> if (args.size == 2 || (args.size == 3 && cell(args[2]) != null))
+            args.take(2).singleDuration() else null
         else -> null
     }
     private fun List<String>.singleDuration() = if (size == 2) get(1).toLongOrNull()?.takeIf { it in 100L..3000L } else null
 
+    fun cell(spec: String): Int? = if (spec.matches(Regex("cell:([0-9]|1[0-5])"))) spec.substringAfter(':').toInt() else null
+    fun bounds(index: Int, w: Int, h: Int): IntArray {
+        require(index in 0..15 && w >= 4 && h >= 4)
+        val x = index % 4; val y = index / 4
+        return intArrayOf(x*w/4, y*h/4, (x+1)*w/4, (y+1)*h/4)
+    }
     class Samples {
         private var version = 0L
         private var delivered = 0L
@@ -80,6 +88,8 @@ internal object FrameProbe {
         fun error(code: String) = NativeOffloadResult(1, JSONObject().put("ok", false).put("code", code).toString())
         val ms = duration(args) ?: return error("INVALID_ARGS")
         val capture = args.first() == "frame-peak"
+        val cellIndex = args.getOrNull(2)?.let { cell(it) }
+        var finalCheck: (() -> Unit)? = null
         if (capture && (image == null || sid == VScreenOffloadHandler.DEFAULT_SESSION)) return error("NAMED_MCP_SESSION_REQUIRED")
         var candidate: Bitmap? = null
         var jpeg: ByteArray? = null
@@ -105,6 +115,7 @@ internal object FrameProbe {
                     guard()
                 }
                 if (!readable(pkg)) throw Op.ActionError("APP_BLOCKED", "应用不可读取")
+                if (capture) finalCheck = ::verify
                 if (ms == 0L) {
                     val sample = d.cachedFrameInfo()
                     verify()
@@ -114,6 +125,11 @@ internal object FrameProbe {
                         .put("clock", "elapsedRealtime")
                     return@agentAction out
                 }
+                val area = cellIndex?.let { bounds(it, width, height) } ?: intArrayOf(0, 0, width, height)
+                val leftPx = area[0]; val topPx = area[1]
+                val w = area[2] - leftPx; val h = area[3] - topPx
+                if (cellIndex != null) out.put("cell", cellIndex).put("sourceRectLTRB", JSONArray(area.toList()))
+                    .put("motionScope", "cell only; right/bottom exclusive; not input coordinates")
                 val stats = Samples()
                 val start = SystemClock.elapsedRealtime()
                 val initial = d.frameVersion.value
@@ -127,12 +143,18 @@ internal object FrameProbe {
                         val priorPeak = stats.peak
                         stats.add(frame.version, frame.receivedAtMs, frame.receivedAtMs - start) {
                             verify()
-                            IntArray(1024) { i -> b.getPixel((2*(i%32)+1)*width/64, (2*(i/32)+1)*height/64) }
+                            IntArray(1024) { i -> b.getPixel(leftPx + (2*(i%32)+1)*w/64, topPx + (2*(i/32)+1)*h/64) }
                         }
                         if (capture && stats.peak > priorPeak) {
                             verify()
                             candidate?.recycle()
-                            candidate = VScreenPerception.small(b, 720)
+                            candidate = null
+                            if (cellIndex == null) candidate = VScreenPerception.small(b, 720)
+                            else {
+                                val cut = Bitmap.createBitmap(b, leftPx, topPx, w, h)
+                                try { candidate = VScreenPerception.small(cut, 720) }
+                                finally { if (cut !== b) cut.recycle() }
+                            }
                         }
                     }
                     val left = ms - (SystemClock.elapsedRealtime() - start)
@@ -156,6 +178,7 @@ internal object FrameProbe {
                 val state = Op.state.value
                 if (state.takeoverSessionId != null || state.userStopped || state.idle || state.ownerSessionId != sid ||
                     d.generation != result.getLong("generation") || d.displayId != result.getInt("displayId")) return error("STALE_SCREEN")
+                checkNotNull(finalCheck).invoke()
                 image?.invoke(bytes)
             }
             return NativeOffloadResult(0, JSONObject().put("ok", true).put("data", result).toString())
