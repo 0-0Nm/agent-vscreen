@@ -119,7 +119,7 @@ internal object NodeContent {
                     }
                     if (!node.refresh() || !allowed(node, window) || node.window?.displayId != id) fail("STALE_NODE")
                     if (waiting) {
-                        val signal = A11y.Signal(pkg, window)
+                        val signal = A11y.Companion.Signal(pkg, window)
                         val end = android.os.SystemClock.elapsedRealtime() + args[2].toLong()
                         var probes = 0
                         var changed = false
