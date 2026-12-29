@@ -5,6 +5,9 @@ import org.json.JSONObject
 /** Requested service flags are not proof of OEM focus or screen-off behaviour. */
 internal object DisplayGuard {
     private val options = setOf("--require-shell", "--no-fallback", "--landscape", "--portrait")
+    private val guarded = setOf("connect", "reconnect", "connection-status", "screen-preflight", "launch", "handoff")
+    fun sessionValid(verb: String?, raw: String?) = verb !in guarded ||
+        (raw != null && raw != "default" && raw.matches(Regex("[A-Za-z0-9_.:-]{1,64}")))
     fun privilegedUid(output: String) = output.trim() in setOf("0", "2000")
     fun next(enabled: Boolean, stopped: Boolean, privileged: Boolean, connection: String, hasDisplay: Boolean, explicit: Boolean): String = when {
         stopped -> "USER_CONTROL"

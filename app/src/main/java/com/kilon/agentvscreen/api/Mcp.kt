@@ -63,6 +63,9 @@ internal object Mcp {
                 val a = p.optJSONObject("arguments") ?: JSONObject()
                 val cmd = a.optString("command").trim()
                 val argv = ApiServer.splitCommand(cmd)
+                if (!server.validRequestSession(argv, r, a)) return result(id, JSONObject()
+                    .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", "NAMED_SESSION_REQUIRED: use 1..64 characters A-Z a-z 0-9 _ . : -")))
+                    .put("isError", true))
                 val session = server.sessionOf(r, a)
                 if (argv.firstOrNull() == "render" || argv == listOf("help", "render")) {
                     val reply = RenderStudio.execute(server.renderContext(), session,

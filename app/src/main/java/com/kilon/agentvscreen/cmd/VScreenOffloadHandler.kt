@@ -329,7 +329,7 @@ class VScreenOffloadHandler(internal val context: Context) : NativeOffloadHandle
             val current = BackgroundOperation.state.value
             if (current.userStopped) throw ActionError("USER_STOPPED", BackgroundOperation.userStoppedMessage())
             if (current.takeoverSessionId != null) throw ActionError("USER_TAKEOVER", "用户正在接管，等用户交还")
-            if (current.displayId == null) throw ActionError("NO_DISPLAY", "没有副屏，请先 launch")
+            if (current.displayId == null) throw ActionError("NO_DISPLAY", "没有副屏，请先 connection-status；获准后 screen-preflight")
             act(sid, args)
         }
         "act" -> act(sid, args)

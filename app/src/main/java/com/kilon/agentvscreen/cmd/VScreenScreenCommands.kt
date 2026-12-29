@@ -155,7 +155,7 @@ internal fun VScreenOffloadHandler.status(sid: String?, args: OffloadArgs): Nati
             .put("current_activity", act ?: JSONObject.NULL)
             .put("resume_hint", if (act != null)
                 "副屏仍保留着 ${act.substringBefore('/')} 的页面：act 看一眼就能接着做，不必重新 launch"
-            else "副屏还在但上面没有应用：用 launch 打开")
+            else "没有识别到前台应用；先 screen-preflight --check-only，不能据此认定为空屏")
     } else if (s.displayId == null) {
         data.put("resume_hint", if (s.connection.name != "READY") "先查 connection-status；获准后使用 connect 检查特权通道，不建屏。" else "没有副屏；获准后由原命名会话 screen-preflight。READY 不是预检通过。")
     } else if (s.ownerSessionId != sid) {
@@ -219,7 +219,7 @@ internal fun VScreenOffloadHandler.degraded(d: VScreenDisplay?): Pair<JSONArray,
         sug.put("后台操作连接尚未建立。先 connection-status；经用户同意执行 connect，不要用 fix auto。")
     } else if (s.enabled && (s.connection.name == "ERROR" || s.needsExplicitReconnect)) {
         deg.put("not_connected")
-        sug.put("后台连接已断开（${s.connectionError ?: "需要重新连接"}）：fix not_connected 会重新连接。")
+        sug.put(if (s.needsExplicitReconnect) "请由用户在 ATVSX 本机重新连接；不要自动修复" else "先查 connection-status；获准后用 reconnect，仅检测连接")
     }
     if (!a11yLive()) {
         deg.put("no_accessibility")
@@ -278,7 +278,7 @@ internal fun VScreenOffloadHandler.fixOne(sid: String?, code: String, args: Offl
         "no_privilege" -> {
             val steps = when (s.privilege.name) {
                 "NOT_INSTALLED" -> "手机上没有安装 Shizuku：请用户安装 Shizuku，用无线调试启动后，打开 ATVSX 点“授权 Shizuku”。"
-                "NOT_RUNNING" -> "Shizuku 服务没在运行（重启手机后会停）：请用户打开 Shizuku，用无线调试点“启动”，再回来执行 fix not_connected。"
+                "NOT_RUNNING" -> "Shizuku 服务没在运行（重启手机后会停）：请用户打开 Shizuku，用无线调试点“启动”，再查 connection-status。"
                 "NOT_AUTHORIZED" -> "ATVSX 还没获得 Shizuku 授权：请用户打开 ATVSX 点“授权 Shizuku”并允许。"
                 else -> "Shizuku 已可用"
             }

@@ -226,6 +226,6 @@ object VScreenAwake {
         .put("runs_when_locked", d?.let { (it.flags and ALWAYS_UNLOCKED) != 0 } ?: JSONObject.NULL)
         .put("wakes", wakes)
         .put("last_wake", lastWake ?: JSONObject.NULL)
-        .put("note", if (d != null && !canWakeAlone(d)) "这台手机上副屏随主屏休眠：熄屏后后台任务会停住，亮屏后继续"
-            else "熄屏时副屏单独保持唤醒（每 15 秒检查，熄屏时另有定时器），主屏不会被点亮")
+        .put("note", if (d == null) "无本会话可核对的副屏；电源组和锁屏行为未验证" else if (!canWakeAlone(d)) "这台手机上副屏随主屏休眠：熄屏后后台任务会停住，亮屏后继续"
+            else "建屏标志支持独立电源组；锁屏运行及主屏行为仍需真机核对")
 }

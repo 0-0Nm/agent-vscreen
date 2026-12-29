@@ -956,6 +956,11 @@ object BackgroundOperation {
             .put("owned_by_this_session",s.displayId != null && s.ownerSessionId == sid)
             .put("accessibility_connected",VScreenAccessibilityService.getInstance()!=null)
             .put("runtime_verified",false).put("snapshot_only",true)
+            .put("user_stopped",s.userStopped).put("user_takeover",s.takeoverSessionId != null)
+            .put("connection_error_present",s.connectionError != null)
+            .put("last_remote_error_stage",DisplayGuard.errorStage(VScreenDisplay.lastRemoteError))
+            .put("display_id",if (s.ownerSessionId == sid) s.displayId ?: org.json.JSONObject.NULL else org.json.JSONObject.NULL)
+            .put("generation",if (s.ownerSessionId == sid && s.displayId != null) s.generation else org.json.JSONObject.NULL)
             .put("next",DisplayGuard.next(s.enabled,s.userStopped || s.takeoverSessionId != null,privileged,s.connection.name,s.displayId != null,s.needsExplicitReconnect))
     }
     private val probing = java.util.concurrent.Semaphore(1)
@@ -985,7 +990,7 @@ object BackgroundOperation {
                     throw ActionError("STATE_CHANGED", "状态变化，请重新查询")
             }
             if (!pass) throw ActionError("SHELL_PROBE_FAILED", "特权通道检查未通过")
-            return connectionInfo(sid).put("shell_probe_pass",true).put("created",false).put("app_launched",false)
+            return connectionInfo(sid).put("snapshot_only",false).put("shell_probe_pass",true).put("created",false).put("app_launched",false)
         } finally { probing.release() }
     }
     internal fun checkOnly(sid: String): org.json.JSONObject {
@@ -1139,7 +1144,7 @@ object BackgroundOperation {
                     return d
                 }
             }
-            if (!create) throw ActionError("NO_SCREEN", "当前没有后台副屏。先用 `vscreen launch <包名>` 打开应用（会自动建屏）")
+            if (!create) throw ActionError("NO_SCREEN", "当前没有副屏，先查 connection-status，获准后用命名会话 screen-preflight")
             val (w0, h0, dpi) = screenSizeFor(ctx(), scale)
             // Build the screen in the app's own orientation: a landscape app on a landscape screen
             // never rotates it, so its window, surface and our frames all have one size.

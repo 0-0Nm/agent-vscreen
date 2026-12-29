@@ -354,6 +354,11 @@ class ApiServer(private val ctx: Context) {
         var d = 0; for (i in a.indices) d = d or (a[i].code xor b[i].code); return d == 0
     }
 
+    internal fun validRequestSession(argv: List<String>, r: Req, json: JSONObject?): Boolean {
+        val raw = if (json?.has("session") == true) json.opt("session") as? String
+            else r.headers["x-vscreen-session"] ?: r.q("session")
+        return com.kilon.agentvscreen.core.DisplayGuard.sessionValid(argv.firstOrNull(), raw)
+    }
     fun sessionOf(r: Req, json: JSONObject? = null): String =
         (json?.optString("session")?.takeIf { it.isNotBlank() } ?: r.headers["x-vscreen-session"] ?: r.q("session"))
             ?.trim()?.take(64)?.replace(Regex("[^A-Za-z0-9_.:-]"), "_")?.takeIf { it.isNotEmpty() } ?: VScreenOffloadHandler.DEFAULT_SESSION
@@ -463,6 +468,7 @@ class ApiServer(private val ctx: Context) {
                     ?: json.optString("cmd").takeIf { it.isNotBlank() }?.let { splitCommand(it) } ?: emptyList()
             }
         }
+        if (!validRequestSession(argv, r, json)) return Resp.err(400, "NAMED_SESSION_REQUIRED", "使用独立命名会话，勿截断或替换字符")
         val session = sessionOf(r, json)
         val res = exec(argv, session)
         val shots = if (argv.firstOrNull() in setOf("queue", "design-capture", "design-submit", "design-review", "dump", "node-watch", "node-list", "node-text", "node-export")) emptyList() else ShotStore.refs(res.output)

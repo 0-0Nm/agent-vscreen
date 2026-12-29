@@ -2,6 +2,17 @@ package com.kilon.agentvscreen.core
 import org.junit.Assert.*
 import org.junit.Test
 class DisplayGuardTest {
+    @Test fun guardedSessionsDoNotNormalize() {
+        for (verb in listOf("connection-status", "connect", "reconnect", "screen-preflight", "launch", "handoff")) {
+            for (raw in listOf(null, "", "default", "a/b", " name", "a".repeat(65))) assertFalse(DisplayGuard.sessionValid(verb, raw))
+            assertTrue(DisplayGuard.sessionValid(verb, "qa-user.1:test"))
+        }
+    }
+    @Test fun helpAndStatusRemainDiscoverable() {
+        assertTrue(DisplayGuard.sessionValid("help", null))
+        assertTrue(DisplayGuard.sessionValid("status", "default"))
+        assertTrue(DisplayGuard.sessionValid("capabilities", null))
+    }
     @Test fun checkOnlyCannotMixWithCreationFlags() {
         assertTrue(DisplayGuard.valid(listOf("--check-only")))
         for (flag in listOf("--check-only", "--portrait", "--require-shell", "--no-fallback", "app.name"))
