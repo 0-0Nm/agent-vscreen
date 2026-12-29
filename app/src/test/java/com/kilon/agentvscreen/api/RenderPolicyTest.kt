@@ -2,6 +2,19 @@ package com.kilon.agentvscreen.api
 import org.junit.Assert.*
 import org.junit.Test
 class RenderPolicyTest {
+    @Test fun motionRequiresCurrentVisibleUnlockedPage(){
+        val b=com.kilon.agentvscreen.ui.CanvasBounds
+        assertTrue(b.allowMotion(9999,10000,true,true,true))
+        assertFalse(b.allowMotion(10000,10000,true,true,true))
+        assertFalse(b.allowMotion(500,10000,false,true,true))
+        assertFalse(b.allowMotion(500,10000,true,false,true))
+        assertFalse(b.allowMotion(500,10000,true,true,false))
+    }
+    @Test fun expensiveDrawDoesNotScheduleCatchUpBurst(){
+        val b=com.kilon.agentvscreen.ui.CanvasBounds
+        assertEquals(66L,b.delayMs(0));assertEquals(56L,b.delayMs(10))
+        assertEquals(32L,b.delayMs(200))
+    }
     @Test fun floatStaysInReach(){
         val b=com.kilon.agentvscreen.ui.CanvasBounds
         assertEquals(0,b.clamp(-5,320,220));assertEquals(100,b.clamp(300,320,220));assertEquals(0,b.clamp(10,200,220))

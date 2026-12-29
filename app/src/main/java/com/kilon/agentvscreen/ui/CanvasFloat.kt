@@ -17,6 +17,10 @@ import kotlinx.coroutines.flow.*
 import kotlin.math.*
 
 internal object CanvasBounds {
+    const val MOTION_MS = 10_000L
+    fun allowMotion(now:Long, until:Long, samePage:Boolean, visible:Boolean, unlocked:Boolean) =
+        now < until && samePage && visible && unlocked
+    fun delayMs(cost:Long) = (66L - cost.coerceAtLeast(0)).coerceAtLeast(32L)
     fun clamp(pos:Int, available:Int, size:Int)=pos.coerceIn(0,maxOf(0,available-size))
     fun edge(x:Int,available:Int,size:Int)=if(x+size/2<available/2) 0 else maxOf(0,available-size)
     fun seconds(until:Long,now:Long)=((until-now).coerceAtLeast(0L)+999)/1000
@@ -36,6 +40,7 @@ internal object CanvasFloat {
     private val lockReceiver=object:BroadcastReceiver(){
         override fun onReceive(c:Context,i:Intent){
             locked=i.action==Intent.ACTION_SCREEN_OFF
+            if(locked) panel?.stopMotion()
             panel?.root?.visibility=if(locked)View.INVISIBLE else View.VISIBLE
         }
     }
@@ -104,9 +109,57 @@ internal object CanvasFloat {
         val foot=label(12f,"");var mini=false;var wide=false;var right=true
         val handler=Handler(Looper.getMainLooper())
         val tick=object:Runnable{override fun run(){if(panel===this@Panel)bind(RenderStudio.preview.value)}}
+        private val play=label(18f,"▶")
+        private var until=0L
+        private var revision=-1L
+        private val keyguard=c.getSystemService(KeyguardManager::class.java)
+        private val power=c.getSystemService(PowerManager::class.java)
+        private fun unlocked() = !locked && keyguard?.isKeyguardLocked==false && power?.isInteractive==true
+        private fun canDraw()=CanvasBounds.allowMotion(SystemClock.elapsedRealtime(),until,
+            revision==RenderStudio.preview.value.revision && RenderStudio.latest!=null,
+            panel===this && !mini && root.isAttachedToWindow && root.isShown && root.windowVisibility==View.VISIBLE,unlocked())
+        private val motion:View=object:View(c) {
+            init { visibility=View.GONE; importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO }
+            override fun onDraw(canvas:Canvas){
+                val start=SystemClock.elapsedRealtime()
+                if(!canDraw() || !runCatching { RenderStudio.drawLocalMotion(canvas,width,height,revision) }.getOrDefault(false)) {
+                    this@Panel.handler.removeCallbacks(finishMotion);this@Panel.handler.post(finishMotion);return
+                }
+                this@Panel.handler.removeCallbacks(refreshMotion)
+                this@Panel.handler.postDelayed(refreshMotion,CanvasBounds.delayMs(SystemClock.elapsedRealtime()-start))
+            }
+            override fun onDetachedFromWindow(){
+                super.onDetachedFromWindow()
+                if(until!=0L) stopMotion()
+            }
+        }
+        private val refreshMotion=Runnable { if(canDraw()) motion.invalidate() else stopMotion() }
+        private val finishMotion=Runnable { stopMotion() }
+        private fun startMotion(){
+            if(mini || !unlocked() || panel!==this || RenderStudio.latest==null)return
+            revision=RenderStudio.preview.value.revision
+            until=SystemClock.elapsedRealtime()+CanvasBounds.MOTION_MS
+            play.text="■";play.contentDescription="停止连续预览，返回快照"
+            handle.text="动效  −"
+            image.visibility=View.INVISIBLE
+            motion.setLayerType(View.LAYER_TYPE_SOFTWARE,null)
+            motion.visibility=View.VISIBLE
+            handler.postDelayed(finishMotion,CanvasBounds.MOTION_MS)
+            motion.invalidate()
+        }
+        fun stopMotion(){
+            until=0L;revision=-1L
+            handler.removeCallbacks(refreshMotion);handler.removeCallbacks(finishMotion)
+            motion.visibility=View.GONE;motion.setLayerType(View.LAYER_TYPE_NONE,null)
+            image.visibility=View.VISIBLE
+            play.text="▶";play.contentDescription="连续预览当前页面 10 秒"
+            if(!mini)handle.text="画布 #${RenderStudio.preview.value.frame}  −"
+        }
         fun add(){
-            root.addView(bar,-1,dp(48));bar.addView(handle,LinearLayout.LayoutParams(0,-1,1f));bar.addView(resize,dp(48),-1);bar.addView(close,dp(48),-1)
-            root.addView(body,LinearLayout.LayoutParams(-1,0,1f));body.addView(image,-1,-1);body.addView(empty,-1,-1);root.addView(foot,-1,dp(48))
+            play.contentDescription="连续预览当前页面 10 秒"
+            play.setOnClickListener { if(until!=0L)stopMotion() else startMotion() }
+            root.addView(bar,-1,dp(48));bar.addView(handle,LinearLayout.LayoutParams(0,-1,1f));bar.addView(play,dp(48),-1);bar.addView(resize,dp(48),-1);bar.addView(close,dp(48),-1)
+            root.addView(body,LinearLayout.LayoutParams(-1,0,1f));body.addView(image,-1,-1);body.addView(motion,-1,-1);body.addView(empty,-1,-1);root.addView(foot,-1,dp(48))
             handle.contentDescription="拖动移动，轻点收起或展开";resize.contentDescription="切换预览大小";close.contentDescription="隐藏浮窗，保留工作台"
             close.setOnClickListener{hide()};resize.setOnClickListener{wide=!wide;fit()}
             handle.setOnClickListener{mini=!mini;bind(RenderStudio.preview.value);fit()}
@@ -138,9 +191,11 @@ internal object CanvasFloat {
         }.onFailure{hide()}}
         fun bind(p:RenderStudio.Preview){
             handler.removeCallbacks(tick);val t=p.request?:p.access;val prev=foot.visibility
+            if(until!=0L && (mini || p.revision!=revision || p.image==null || locked))stopMotion()
+            play.visibility=if(mini || p.image==null)View.GONE else View.VISIBLE
             resize.visibility=if(mini)View.GONE else View.VISIBLE;body.visibility=resize.visibility
             image.setImageBitmap(if(mini)null else p.image);empty.visibility=if(p.image==null)View.VISIBLE else View.GONE
-            handle.text=if(mini)"◉  #${p.frame}  ＋" else "◉  画布  #${p.frame}  −"
+            handle.text=if(mini)"◉  #${p.frame}  ＋" else if(until!=0L) "动效  −" else "画布 #${p.frame}  −"
             foot.visibility=if(t==null)View.GONE else View.VISIBLE
             if(t!=null){val left=CanvasBounds.seconds(t.until,SystemClock.elapsedRealtime());val pending=p.request!=null
                 foot.text=if(pending)"核对申请 #${t.serial} · ${left}s" else "收回调试 · ${left}s"
@@ -150,6 +205,6 @@ internal object CanvasFloat {
             }else foot.setOnClickListener(null)
             if(prev!=foot.visibility && root.isAttachedToWindow)fit()
         }
-        fun remove(){handler.removeCallbacks(tick);image.setImageDrawable(null);runCatching{wm.removeViewImmediate(root)}}
+        fun remove(){stopMotion();handler.removeCallbacks(tick);image.setImageDrawable(null);runCatching{wm.removeViewImmediate(root)}}
     }
 }

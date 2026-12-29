@@ -71,6 +71,26 @@ internal object RenderStudio {
         check(Looper.myLooper()==Looper.getMainLooper())
         if(grant.allowed==ticket){grant.clear();sync()}
     }
+    // Draw into a local software layer only. Never publish frames to MCP, change
+    // the active grant, or postpone the original idle expiration.
+    fun drawLocalMotion(canvas: Canvas, w: Int, h: Int, revision: Long): Boolean {
+        check(Looper.myLooper() == Looper.getMainLooper())
+        val v = web ?: return false
+        val state = com.kilon.agentvscreen.core.BackgroundOperation.state.value
+        if (canvas.isHardwareAccelerated || !ready || revision != rev || v.width <= 0 || v.height <= 0 ||
+            w <= 0 || h <= 0 || state.userStopped || state.takeoverSessionId != null) return false
+        val scale = minOf(w.toFloat() / v.width, h.toFloat() / v.height)
+        val save = canvas.save()
+        try {
+            canvas.translate((w - scale*v.width)/2f, (h - scale*v.height)/2f)
+            canvas.scale(scale, scale)
+            canvas.clipRect(0, 0, v.width, v.height)
+            canvas.drawColor(Color.WHITE)
+            canvas.translate(-v.scrollX.toFloat(), -v.scrollY.toFloat())
+            v.draw(canvas)
+        } finally { canvas.restoreToCount(save) }
+        return ready && web === v && revision == rev
+    }
     private val expire = Runnable { dispose() }
     private fun dispose() {
         val old = web
