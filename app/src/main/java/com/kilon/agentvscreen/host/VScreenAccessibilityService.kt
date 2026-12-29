@@ -14,6 +14,11 @@ import android.view.accessibility.AccessibilityWindowInfo
  */
 class VScreenAccessibilityService : AccessibilityService() {
     companion object {
+        // Wake only the currently registered window. Never retain event text or nodes.
+        internal class Signal(val pkg: String, val windowId: Int) {
+            val pulse = java.util.concurrent.ArrayBlockingQueue<Boolean>(1)
+        }
+        internal val listener = java.util.concurrent.atomic.AtomicReference<Signal?>()
         @Volatile private var instance: VScreenAccessibilityService? = null
         fun getInstance(): VScreenAccessibilityService? = instance
     }
@@ -21,7 +26,11 @@ class VScreenAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() { instance = this; AppLogger.info("A11y", "connected"); com.kilon.agentvscreen.ui.Overlay.rehost() }
     override fun onUnbind(intent: android.content.Intent?): Boolean { instance = null; A11yHeal.onLost(applicationContext); com.kilon.agentvscreen.ui.Overlay.rehost(); return super.onUnbind(intent) }
     override fun onDestroy() { instance = null; super.onDestroy() }
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        val target = listener.get() ?: return
+        if (event != null && event.windowId == target.windowId && event.packageName?.toString() == target.pkg)
+            target.pulse.offer(true)
+    }
     override fun onInterrupt() {}
 
     fun rootNodesForDisplay(displayId: Int): List<AccessibilityNodeInfo> {

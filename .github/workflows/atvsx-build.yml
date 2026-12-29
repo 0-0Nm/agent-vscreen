@@ -98,7 +98,7 @@ jobs:
           python3 - <<'PYTEST'
           import json
           s = json.load(open('atvsx-targeted-test-results/SUMMARY.json'))
-          assert s['reports_present'] and s['tests'] >= 111 and s['failures'] == 0 and s['errors'] == 0 and s['skipped'] == 0, s
+          assert s['reports_present'] and s['tests'] >= 113 and s['failures'] == 0 and s['errors'] == 0 and s['skipped'] == 0, s
           PYTEST
       - name: Build Android arm64 Tailscale helper
         run: sh tsbridge/build.sh
@@ -154,8 +154,8 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" > atvsx-artifacts/apk-badging.txt
           grep -q "package: name='com.kilon.agentvscreen.lab'" atvsx-artifacts/apk-badging.txt
           grep -q "application-label:'ATVSX'" atvsx-artifacts/apk-badging.txt
-          grep -q "versionCode='35'" atvsx-artifacts/apk-badging.txt
-          grep -q "versionName='1.1.6-atvsx.26'" atvsx-artifacts/apk-badging.txt
+          grep -q "versionCode='36'" atvsx-artifacts/apk-badging.txt
+          grep -q "versionName='1.1.6-atvsx.27'" atvsx-artifacts/apk-badging.txt
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK" > atvsx-artifacts/signature-verification.txt
           python3 - <<'PYCERT'
           import pathlib, re
@@ -177,11 +177,11 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)" = "$GITHUB_SHA"
-          tag="atvsx-26-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          tag="atvsx-27-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           cd atvsx-artifacts
           sha256sum ATVSX-debug.apk > SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
-            --title "ATVSX .26 · Node Content · $GITHUB_RUN_NUMBER" \
+            --title "ATVSX .27 · Delta · $GITHUB_RUN_NUMBER" \
             --notes "Signed debug preview. Source: $GITHUB_SHA. CI: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
             ATVSX-debug.apk SHA256SUMS.txt source-commit.txt signing-certificate-sha256.txt

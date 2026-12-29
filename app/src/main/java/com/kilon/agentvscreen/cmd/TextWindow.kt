@@ -29,7 +29,7 @@ internal object TextWindow {
         return path + ":" + digest(bytes(identity))
     }
 
-    fun store(dir: File, data: ByteArray, expected: String, guard: () -> Unit): File {
+    fun store(dir: File, data: ByteArray, expected: String, tick: () -> Unit = {}, guard: () -> Unit): File {
         guard()
         check(dir.mkdirs() || dir.isDirectory)
         val temp = File.createTempFile("node-", ".part", dir)
@@ -38,19 +38,42 @@ internal object TextWindow {
             temp.outputStream().use { stream ->
                 var offset = 0
                 while (offset < data.size) {
-                    guardIfNeeded(offset, guard)
+                    if (offset % 262144 == 0) tick()
                     val length = minOf(65536, data.size - offset)
                     stream.write(data, offset, length)
                     offset += length
                 }
             }
-            check(digest(temp.readBytes()) == expected)
+            val md = MessageDigest.getInstance("SHA-256")
+            temp.inputStream().buffered().use { input ->
+                val buf = ByteArray(65536)
+                while (true) {
+                    tick()
+                    val count = input.read(buf)
+                    if (count < 0) break
+                    md.update(buf, 0, count)
+                }
+            }
+            val actual = md.digest().joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
+            if (actual != expected) throw java.io.IOException("EXPORT_VERIFY_FAILED")
             guard()
             check(!file.exists() && temp.renameTo(file))
             return file
         } finally { temp.delete() }
     }
-    private fun guardIfNeeded(offset: Int, guard: () -> Unit) {
-        if (offset > 0 && offset % 4194304 == 0) guard()
+    // Only fingerprints, never node text. Missing baselines require a full observation.
+    internal class Deltas {
+        private val history = linkedMapOf<String, Pair<Long, Set<String>>>()
+        data class Change(val snapshot: String, val previous: Set<String>?, val removed: Set<String>)
+        @Synchronized fun compare(scope: String, refs: Set<String>, base: String?, now: Long): Change {
+            history.entries.removeAll { now - it.value.first !in 0L..60000L }
+            val prefix = digest(bytes(scope)) + ":"
+            val prior = base?.let { history[prefix + it]?.second }
+            val id = digest(bytes(prefix + refs.sorted().joinToString(";")))
+            history.remove(prefix + id)
+            history[prefix + id] = now to refs.toSet()
+            if (history.size > 16) history.remove(history.keys.first())
+            return Change(id, prior, prior.orEmpty() - refs)
+        }
     }
 }

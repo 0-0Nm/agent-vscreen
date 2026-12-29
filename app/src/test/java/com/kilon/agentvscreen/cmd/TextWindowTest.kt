@@ -33,6 +33,25 @@ class TextWindowTest {
         assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", TextWindow.digest(TextWindow.bytes("abc")))
         assertTrue(runCatching { TextWindow.bytes("\uD800") }.isFailure)
     }
+    @Test fun deltasRequireFreshScopedBaseline() {
+        val d = TextWindow.Deltas()
+        val a = d.compare("s1", setOf("a", "b"), null, 100)
+        assertNull(d.compare("s2", emptySet(), a.snapshot, 101).previous)
+        val b = d.compare("s1", setOf("b", "c"), a.snapshot, 102)
+        assertEquals(setOf("a"), b.removed)
+        assertEquals(setOf("a", "b"), b.previous)
+        assertNull(d.compare("s1", emptySet(), a.snapshot, 60101).previous)
+    }
+    @Test fun cancellationDuringWriteLeavesNoPartialFile() {
+        val dir = java.nio.file.Files.createTempDirectory("atvsx-cancel").toFile()
+        try {
+            val data = ByteArray(600000)
+            var ticks = 0
+            assertTrue(runCatching { TextWindow.store(dir, data, TextWindow.digest(data), { check(++ticks < 2) }) {} }.isFailure)
+            assertEquals(2, ticks)
+            assertEquals(0, dir.listFiles()!!.size)
+        } finally { dir.deleteRecursively() }
+    }
     @Test fun exactExportAndCancellation() {
         val dir = java.nio.file.Files.createTempDirectory("atvsx-test").toFile()
         try {

@@ -1,6 +1,7 @@
 package com.kilon.agentvscreen.cmd
 
 import android.content.Context
+import com.kilon.agentvscreen.host.VScreenAccessibilityService as A11y
 import android.view.accessibility.AccessibilityNodeInfo
 import com.kilon.agentvscreen.core.BackgroundOperation as Op
 import com.kilon.agentvscreen.core.VScreenShell
@@ -10,7 +11,8 @@ import java.io.File
 
 /** No retained nodes, text or cross-session cursor table. References identify observations, not authority. */
 internal object NodeContent {
-    val commands = setOf("node-list", "node-text", "node-export")
+    val commands = setOf("node-wait", "node-list", "node-text", "node-export")
+    private val deltas = TextWindow.Deltas()
     private val gate = java.util.concurrent.Semaphore(1)
     private val sha = Regex("[0-9a-f]{64}")
     private fun fail(code: String): Nothing = throw Op.ActionError(code, code)
@@ -20,11 +22,13 @@ internal object NodeContent {
         fun error(code: String) = NativeOffloadResult(1, JSONObject().put("ok", false).put("code", code).toString())
         if (!gate.tryAcquire()) return error("NODE_BUSY")
         try {
-            val cmd = args.first()
+            val cmd = args.firstOrNull() ?: fail("INVALID_ARGS")
+            val waiting = cmd == "node-wait"
             val list = cmd == "node-list"
             val export = cmd == "node-export"
             checkArgs(when (cmd) {
-                "node-list" -> args.size == 1
+                "node-list" -> args.size == 1 || (args.size == 2 && sha.matches(args[1]))
+                "node-wait" -> args.size == 3 && (args[2].toIntOrNull() ?: 0) in 100..5000
                 "node-text" -> args.size in 2..4
                 "node-export" -> args.size == 2 || (args.size == 3 && sha.matches(args[2]))
                 else -> false
@@ -35,7 +39,7 @@ internal object NodeContent {
                 token.substringBefore(':').split('.').map { it.toIntOrNull() ?: fail("INVALID_ARGS") }
                     .also { checkArgs(it.size in 1..21 && it.all { i -> i in 0..4095 }) }
             }
-            val offset = if (!export && args.size >= 3) args[2].toIntOrNull() ?: fail("INVALID_ARGS") else 0
+            val offset = if (!waiting && !export && args.size >= 3) args[2].toIntOrNull() ?: fail("INVALID_ARGS") else 0
             val limit = if (args.size == 4) args[3].toIntOrNull() ?: fail("INVALID_ARGS") else 4096
             checkArgs(offset >= 0 && limit in 2..8192)
             val result = Op.agentAction(sid, null, isRead = true, describe = "读取副屏文本", strictReadOnly = true) { d ->
@@ -92,7 +96,17 @@ internal object NodeContent {
                         visit(root, root.windowId, index.toString(), 0)
                     }
                     recheck()
-                    out.put("nodes", items).put("truncated", cut)
+                    out.put("truncated", cut)
+                    if (cut) out.put("nodes", items).put("mode", "partial")
+                    else {
+                        val refs = (0 until items.length()).map { items.getJSONObject(it).getString("ref") }
+                        val diff = deltas.compare(scope, refs.toSet(), args.getOrNull(1), android.os.SystemClock.elapsedRealtime())
+                        val prior = diff.previous
+                        val changed = JSONArray()
+                        refs.forEachIndexed { i, ref -> if (prior == null || ref !in prior) changed.put(items.getJSONObject(i)) }
+                        out.put("snapshot", diff.snapshot).put("mode", if (prior == null) "full" else "delta")
+                            .put("nodes", changed).put("removed", JSONArray(diff.removed.toList()))
+                    }
                 } else {
                     var node = roots.getOrNull(path.first()) ?: fail("STALE_NODE")
                     val window = node.windowId
@@ -104,10 +118,38 @@ internal object NodeContent {
                         if (!allowed(node, window)) fail("STALE_NODE")
                     }
                     if (!node.refresh() || !allowed(node, window) || node.window?.displayId != id) fail("STALE_NODE")
-                    val text = node.text?.toString() ?: fail("STALE_NODE")
-                    if (text.length > 4_194_304) fail("TEXT_TOO_LARGE")
+                    if (waiting) {
+                        val signal = A11y.Signal(pkg, window)
+                        val end = android.os.SystemClock.elapsedRealtime() + args[2].toLong()
+                        var probes = 0
+                        var changed = false
+                        if (!A11y.listener.compareAndSet(null, signal)) fail("NODE_BUSY")
+                        try {
+                            while (true) {
+                                guard()
+                                if (!node.refresh() || !allowed(node, window) || node.window?.displayId != id) fail("STALE_NODE")
+                                val value = node.text ?: fail("STALE_NODE")
+                                if (value.length > 4194304) fail("TEXT_TOO_LARGE")
+                                probes++
+                                val observed = TextWindow.digest(TextWindow.bytes(value.toString()))
+                                if (key(node, path.joinToString("."), observed) != args[1]) { changed = true; break }
+                                val left = end - android.os.SystemClock.elapsedRealtime()
+                                if (left <= 0) break
+                                val pulse = signal.pulse.poll(minOf(250L, left), java.util.concurrent.TimeUnit.MILLISECONDS)
+                                if (pulse != null && left > 50) Thread.sleep(50L)
+                            }
+                        } finally { A11y.listener.compareAndSet(signal, null) }
+                        recheck()
+                        return@agentAction out.put("changed", changed).put("timedOut", !changed).put("probes", probes)
+                    }
+                    val raw = node.text ?: fail("STALE_NODE")
+                    if (raw.length > 4_194_304) fail("TEXT_TOO_LARGE")
+                    guard()
+                    val text = raw.toString()
                     val bytes = TextWindow.bytes(text)
+                    guard()
                     val digest = TextWindow.digest(bytes)
+                    guard()
                     if (key(node, path.joinToString("."), digest) != args[1]) fail("STALE_NODE")
                     out.put("sha256", digest).put("bytes", bytes.size).put("lengthUtf16", text.length)
                     if (export) {
@@ -115,7 +157,7 @@ internal object NodeContent {
                         if (expected != null && expected != digest) fail("HASH_MISMATCH")
                         recheck()
                         val dir = ctx.getExternalFilesDir(null) ?: fail("NO_STORAGE")
-                        val dest = TextWindow.store(File(dir, "node-exports"), bytes, digest, ::recheck)
+                        val dest = TextWindow.store(File(dir, "node-exports"), bytes, digest, ::guard, ::recheck)
                         out.put("file", dest.absolutePath).put("verifiedAgainstExpected", expected != null)
                     } else {
                         val page = TextWindow.read(text, offset, limit)
@@ -127,7 +169,8 @@ internal object NodeContent {
             return NativeOffloadResult(0, JSONObject().put("ok", true).put("data", result).toString())
         } catch (e: Op.ActionError) { return error(e.code) }
         catch (_: IllegalArgumentException) { return error("INVALID_RANGE_OR_ENCODING") }
-        catch (_: Exception) { return error("NODE_READ_OR_WRITE_FAILED") }
+        catch (_: java.io.IOException) { return error("EXPORT_IO_OR_VERIFY_FAILED") }
+        catch (_: Exception) { return error("NODE_ACCESS_OR_STORAGE_FAILED") }
         finally { gate.release() }
     }
 }
