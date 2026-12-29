@@ -642,7 +642,7 @@ class VScreenDisplay private constructor(
          * Create the display. Returns the display or an error string, never
          * throws. Runs on any thread.
          */
-        fun create(context: Context, name: String, width: Int, height: Int, dpi: Int): Result<VScreenDisplay> {
+        fun create(context: Context, name: String, width: Int, height: Int, dpi: Int, strict: Boolean = false): Result<VScreenDisplay> {
             val dm = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
                 ?: return Result.failure(IllegalStateException("DisplayManager unavailable"))
             val thread = HandlerThread("minis-vscreen-frames").apply { start() }
@@ -651,7 +651,7 @@ class VScreenDisplay private constructor(
             // the Shizuku UserService. An app-owned display is untrusted: the system
             // refuses `am start --display` from the shell uid and silently opens the
             // app on the main screen instead.
-            val remote = VScreenRemoteDisplay.create(name, width, height, dpi, reader.surface)
+            val remote = VScreenRemoteDisplay.create(name, width, height, dpi, reader.surface, strict)
             remote.onSuccess { r ->
                 lastRemoteError = null
                 val gen = synchronized(this) { ++generationCounter }
@@ -663,6 +663,10 @@ class VScreenDisplay private constructor(
                 return Result.success(d)
             }
             lastRemoteError = remote.exceptionOrNull()?.message ?: "unknown"
+            if (strict) {
+                runCatching { reader.close() }; thread.quitSafely()
+                return Result.failure(IllegalStateException(DisplayGuard.errorStage(lastRemoteError)))
+            }
             AppLogger.warning(TAG, "shell display unavailable ($lastRemoteError); falling back to an app-owned display")
             fun attempt(flags: Int): VirtualDisplay? = runCatching {
                 dm.createVirtualDisplay(name, width, height, dpi, reader.surface, flags, null, Handler(thread.looper))

@@ -748,6 +748,7 @@ object BackgroundOperation {
             if (onlyIfIdle && (!_state.value.idle || holds > 0 || (owner != null && tasks.containsKey(owner)) || inspectorViews.active(cur.displayId, cur.generation, owner))) return
             inspectorViews.clear()
             manualView = null
+            checked = null
             display = null
             cur
         }
@@ -812,6 +813,14 @@ object BackgroundOperation {
     }
 
     /** `vscreen release`: destroy the screen now (connection kept). */
+    internal fun releaseDegraded(sid: String, target: VScreenDisplay): Boolean = synchronized(inspectorUseLock) {
+        synchronized(lock) {
+            val s = _state.value
+            if (target.shellOwned || target !== display || s.ownerSessionId != sid || s.userStopped ||
+                s.takeoverSessionId != null || s.operating || holds > 0 || inspectorViewing()) false
+            else { releaseScreenInner("释放受限副屏", false); display == null && target.released }
+        }
+    }
     fun releaseNow(sessionId: String) {
         if (_state.value.ownerSessionId == sessionId) releaseScreen("已按要求释放画面（保留连接）")
     }
@@ -823,12 +832,14 @@ object BackgroundOperation {
         if (s.displayId == null || s.ownerSessionId != sessionId) return false
         mainHandler.removeCallbacks(idlePark)
         display?.takeIf { it.parked }?.let { d -> Thread { runCatching { unpark(d) } }.apply { isDaemon = true }.start() }
+        checked = null
         _state.update { it.copy(takeoverSessionId = sessionId) }
         return true
     }
 
     /** 1.1: the user's Stop: refuse the agent (USER_STOPPED) until [userResume]; a finger the agent holds is lifted. */
     fun userStop() {
+        checked = null
         val d = display
         _state.update { it.copy(userStopped = true, stoppedAt = System.currentTimeMillis(), takeoverSessionId = null, operating = false) }
         d?.let { Thread { runCatching { VScreenShell.finger(it.displayId, "cancel", 0, -1, -1) } }.apply { isDaemon = true }.start() }
@@ -935,6 +946,72 @@ object BackgroundOperation {
         return d
     }
 
+    private data class Checked(val sid: String, val screen: VScreenDisplay, val rotation: Int)
+    @Volatile private var checked: Checked? = null
+
+    /** A preflight never adopts, evicts, launches, repairs settings or switches an existing screen. */
+    internal fun preflight(sid: String, landscape: Boolean?): org.json.JSONObject = synchronized(inspectorUseLock) {
+        synchronized(lock) {
+            fun checkAvailable() {
+                val s = _state.value
+                if (!s.enabled || s.connection != Connection.READY || s.privilege != Privilege.READY || s.needsExplicitReconnect)
+                    throw ActionError("NOT_CONNECTED", "请先由用户确认后台连接")
+                if (s.userStopped || s.takeoverSessionId != null || s.operating || holds > 0 || inspectorViewing() ||
+                    manuallyOpened() || relay.reserved() != null || relay.count() > 0 || tasks.keys.any { it != sid } ||
+                    (s.ownerSessionId != null && s.ownerSessionId != sid)) throw ActionError("PREFLIGHT_BUSY", "当前不可预检，不会抢占")
+            }
+            checkAvailable()
+            val old = currentDisplay()
+            if (old != null && _state.value.ownerSessionId != sid) throw ActionError("PREFLIGHT_BUSY", "不接管现有副屏")
+            if (old == null && _state.value.displayId != null) throw ActionError("STALE_SCREEN", "等待副屏释放完成")
+            checked = null
+            val d = old ?: run {
+                val existing = VScreenRemoteDisplay.list().getOrElse { throw ActionError("SERVICE_LIST_FAILED", DisplayGuard.errorStage(it.message)) }
+                if (existing.isNotEmpty()) throw ActionError("REMOTE_DISPLAY_EXISTS", "服务仍有副屏，未接管或清理")
+                val (a,b,dpi) = screenSizeFor(ctx())
+                val w = if (landscape == null) a else if (landscape) maxOf(a,b) else minOf(a,b)
+                val h = if (landscape == null) b else if (landscape) minOf(a,b) else maxOf(a,b)
+                val created = VScreenDisplay.create(ctx(), "atvsx-preflight", w, h, dpi, strict=true).getOrElse {
+                    throw ActionError("STRICT_CREATE_FAILED", DisplayGuard.errorStage(VScreenDisplay.lastRemoteError))
+                }
+                try {
+                    DisplayGuard.verifyRemote(created)
+                    if (VScreenRemoteDisplay.listTasksIfConnected(created.displayId)?.isEmpty() != true)
+                        throw ActionError("EMPTY_SCREEN_UNVERIFIED", "不能确认空副屏")
+                    checkAvailable()
+                    setupGeometry(created)
+                    checkAvailable()
+                } catch (e: Throwable) { created.release(); throw e }
+                adoptTried = true
+                display = created
+                rememberHostPid()
+                _state.update { it.copy(displayId=created.displayId, generation=created.generation, ownerSessionId=sid, idle=true, note="预检建屏，未启动应用") }
+                scheduleIdleRelease()
+                runCatching { VScreenShell.hideImeOn(ctx(), created.displayId) }
+                created
+            }
+            if (landscape != null && nativeLandscape(d) != landscape) throw ActionError("ORIENTATION_MISMATCH", "预检不会重建已有副屏")
+            DisplayGuard.verifyRemote(d)
+            val list = VScreenRemoteDisplay.listTasksIfConnected(d.displayId) ?: throw ActionError("TASKS_UNAVAILABLE", "无法核对任务列表")
+            checkAvailable()
+            if (acquireExistingOwned(sid) !== d) throw ActionError("STALE_SCREEN", "实例变化")
+            if (list.isNotEmpty()) throw ActionError("DISPLAY_NOT_EMPTY", "现有副屏有任务，未授权启动")
+            checked = Checked(sid,d,d.rotation)
+            DisplayGuard.report(d).put("created",old == null).put("empty",list.isEmpty())
+        }
+    }
+    internal fun checkedScreen(sid: String): VScreenDisplay {
+        val pin = checked ?: throw ActionError("PREFLIGHT_REQUIRED", "先执行 screen-preflight，不会自动创建受限副屏")
+        val d = pin.screen
+        if (pin.sid != sid) throw ActionError("PREFLIGHT_REQUIRED", "需要当前会话独立预检")
+        DisplayGuard.verifyRemote(d)
+        val s = _state.value
+        if (checked !== pin || pin.rotation != d.rotation || s.userStopped || s.takeoverSessionId != null ||
+            s.generation != d.generation || s.displayId != d.displayId || acquireExistingOwned(sid) !== d)
+            throw ActionError("STALE_SCREEN", "预检实例失效")
+        return d
+    }
+
     private fun acquireInner(sessionId: String?, create: Boolean, landscape: Boolean?, scale: Double): VScreenDisplay {
         val sid = sessionId?.takeIf { it.isNotEmpty() }
             ?: throw ActionError("NO_SESSION", "没有会话（请求头 X-VScreen-Session）")
@@ -959,6 +1036,7 @@ object BackgroundOperation {
                 // The other session's screen is only idling (or its owner is gone): take it over
                 // as it is, page included. Never build a second screen next to it.
                 cancelIdleRelease()
+                checked = null
                 relay.acquired(sid)
                 val prev = s.ownerSessionId
                 if (!tasks.containsKey(sid)) tasks[sid] = TaskInfo(sid)
@@ -1012,10 +1090,11 @@ object BackgroundOperation {
             // Build the screen in the app's own orientation: a landscape app on a landscape screen
             // never rotates it, so its window, surface and our frames all have one size.
             val (w, h) = when (landscape) { true -> maxOf(w0, h0) to minOf(w0, h0); false -> minOf(w0, h0) to maxOf(w0, h0); null -> w0 to h0 }
-            val d = VScreenDisplay.create(ctx(), "minis-background-$sid".take(48), w, h, dpi).getOrElse {
+            val d = VScreenDisplay.create(ctx(), "minis-background-$sid".take(48), w, h, dpi, strict=true).getOrElse {
                 _state.update { st -> st.copy(note = it.message) }
                 throw ActionError("CREATE_FAILED", it.message ?: "创建虚拟显示屏失败")
             }
+            try { DisplayGuard.verifyRemote(d) } catch (e: Throwable) { d.release(); throw e }
             display = d
             setupGeometry(d)
             rememberHostPid()

@@ -34,7 +34,7 @@ private val FIX_WHAT = mapOf(
     "frozen_in_background" to "用 Shizuku 加电池白名单和后台运行许可，并说明厂商后台管理里要用户手动打开的项",
     "no_privilege" to "Shizuku 未启动/未授权：给出用户步骤，--open 在主屏打开 Shizuku",
     "no_accessibility" to "通过 Shizuku 打开 ATVSX 的无障碍服务（改系统设置）",
-    "app_owned_display" to "重新连接并释放旧副屏，下次 launch 用 Shizuku 副屏",
+    "app_owned_display" to "仅重连并尝试释放本会话受限屏，不代表建屏通过",
     "no_display_focus" to "系统版本限制（需 Android 14+），无法修复",
     "accessibility_cannot_see_display" to "重启无障碍服务后重新检查",
     "a11y_not_ready" to "等待并重新检查控件树",
@@ -57,7 +57,7 @@ internal fun VScreenOffloadHandler.status(sid: String?, args: OffloadArgs): Nati
     val d = BackgroundOperation.previewDisplayFor(sid ?: "")
     val idleAt = BackgroundOperation.idleReleaseAt
     val data = JSONObject()
-        .put("enabled", s.enabled)
+        .put("enabled", s.enabled).put("last_remote_error_stage",com.kilon.agentvscreen.core.DisplayGuard.errorStage(VScreenDisplay.lastRemoteError))
         .put("connection", s.connection.name)
         .put("connection_error", s.connectionError ?: JSONObject.NULL)
         .put("needs_explicit_reconnect", s.needsExplicitReconnect)
@@ -148,7 +148,7 @@ internal fun VScreenOffloadHandler.status(sid: String?, args: OffloadArgs): Nati
             .put("note", if (VScreenDisplayService.keepsMainFocus(d.flags)) "副屏不抢主屏焦点（STEAL_TOP_FOCUS_DISABLED），键盘只跟着用户的主屏"
                 else "本机没接受“不抢焦点”标志：每个副屏动作后若焦点被抢走，会立刻还给主屏（focus_restored 计数）"))
             .put("display_has_own_focus", d.ownFocus)
-            .put("shell_owned", d.shellOwned)
+            .put("shell_owned", d.shellOwned).put("trusted", d.trusted)
         val act = VScreenShell.topActivity(d.displayId)
         act?.let { lastActivity[d.displayId] = it }
         data.put("current_app", act?.substringBefore('/') ?: JSONObject.NULL)
@@ -157,7 +157,7 @@ internal fun VScreenOffloadHandler.status(sid: String?, args: OffloadArgs): Nati
                 "副屏仍保留着 ${act.substringBefore('/')} 的页面：act 看一眼就能接着做，不必重新 launch"
             else "副屏还在但上面没有应用：用 launch 打开")
     } else if (s.displayId == null) {
-        data.put("resume_hint", "当前没有副屏，这是正常的：直接 launch <应用名或包名> 就会自动建屏。不需要 adb 或无线调试，不要去配置它们")
+        data.put("resume_hint", "没有副屏；先用独立命名会话 screen-preflight。READY 不是预检通过。")
     } else if (s.ownerSessionId != sid) {
         data.put("resume_hint", when (data.optString("handover_state")) {
             "manual" -> "手动副屏仍在使用，请用户先点保留页面并交给 AI"
@@ -261,7 +261,7 @@ internal fun VScreenOffloadHandler.fix(sid: String?, args: OffloadArgs): NativeO
         .put("checked", JSONArray(codes))
         .put("results", results)
         .put("degraded_now", deg).put("suggestions", sug)
-        .put("message", if (codes.isEmpty()) "没有发现问题" else if (deg.length() == 0) "全部正常了" else "还有 ${deg.length()} 项没解决，按 suggestions 请用户处理"))
+        .put("message", if (codes.isEmpty()) "没有发现问题" else if ("app_owned_display" in codes) "请核对 results；没有验证新副屏" else if (deg.length() == 0) "全部正常了" else "还有 ${deg.length()} 项没解决，按 suggestions 请用户处理"))
 }
 
 /** One repair attempt: (fixed, what happened / what the user must do). */
@@ -332,10 +332,12 @@ internal fun VScreenOffloadHandler.fixOne(sid: String?, code: String, args: Offl
             false to "无障碍仍看不到副屏控件：这个页面可能不提供控件。可继续用 OCR，或 release 后重新 launch"
         }
         "app_owned_display" -> {
+            val current = sid?.let { BackgroundOperation.previewDisplayFor(it) } ?: return false to "没有本会话持有的受限副屏"
+            if (current.shellOwned || s.userStopped || s.takeoverSessionId != null) return false to "不是可释放的受限屏"
             val r = BackgroundOperation.connect()
             if (r.connection.name != "READY") return false to "重连失败：${r.connectionError}"
-            if (sid != null) BackgroundOperation.releaseNow(sid)
-            true to "已重新连接并释放旧副屏；下一次 launch 会用 Shizuku 副屏重建（页面不保留）"
+            if (!BackgroundOperation.releaseDegraded(requireNotNull(sid),current)) return false to "未确认原副屏释放"
+            true to "仅确认本地旧屏已释放，未建新屏；请先 screen-preflight"
         }
         "background_network" -> {
             val pw = com.kilon.agentvscreen.core.VScreenPower

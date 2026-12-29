@@ -30,7 +30,7 @@ class VScreenOffloadHandler(internal val context: Context) : NativeOffloadHandle
         internal const val SHOT_DIR = "vscreen"
 
         const val QUICK_HELP = """vscreen — ATVSX：在看不见的副屏里操作应用，不占用户主屏（完整说明：help all；单条：help act）
-  launch 应用名            打开应用，返回四段（做了什么 / 这段时间 / 现在 / 注意）
+  launch 应用名            需同会话先 screen-preflight；打开应用，返回四段（做了什么 / 这段时间 / 现在 / 注意）
   act "步骤; 步骤; …"      做一段操作，返回四段；act 不带步骤 = 看一眼
         步骤：tap 目标 | press 目标 | swipe x1 y1 x2 y2 | drag x1 y1 x2 y2 … | scroll down | type 文字 | key back | wait 条件 | use 段名
         目标：x y | #N（【现在】列表的编号）| 画面上的字；动作后可加 until 条件（text:字 gone:字 change still color:x,y=#RRGGBB app:名）
@@ -43,7 +43,7 @@ class VScreenOffloadHandler(internal val context: Context) : NativeOffloadHandle
   layout-wait --id 建议ID [--wait 30s] | layout-review --id 建议ID | layout-withdraw --id 建议ID
         请求用户确认框；同一会话等回执，超时不是同意，确认不会点击/修改。layout编号不是act的#N。
   dump [--max-nodes N] [--max-depth N]
-        只读当前副屏目标应用的原生无障碍树；最多 200 节点、深度 20、JSON 64KiB，超出会明确 truncated。无树返回结构化 unavailable；不读取主屏、不发输入、不请求新帧。
+        只读当前副屏目标应用的原生无障碍树；最多 200 节点、深度 20、树 JSON 65536 UTF-16 单元；长文本用 node-list 和 node-text（help nodes），超出会明确 truncated。无树返回结构化 unavailable；不读取主屏、不发输入、不请求新帧。
   note [文字] | note pause|resume "步骤" | note realtime on|off | note delete 编号
   keep | keep off 名字      查看 / 停止本轮之后的盯守
   events [--wait 30s]       取盯守（--keep wake）发来的事件
@@ -55,7 +55,7 @@ class VScreenOffloadHandler(internal val context: Context) : NativeOffloadHandle
 输出很长时完整结果也存在截图目录的 last.txt（路径见 help all），可以用 head / sed 分段看。"""
 
         const val HELP = """vscreen — ATVSX 后台操作：在看不见的副屏里操作其他应用，不占用户主屏。截图由你（调用方的模型）看，手机只报事实。
-不需要 adb 或无线调试：特权走 ATVSX 自己的 Shizuku 通道。不要去连 adb、配无线调试或改 adb 密钥。没有副屏时直接 launch，会自动建屏。
+不需要 adb 或无线调试：特权走 ATVSX 自己的 Shizuku 通道。不要去连 adb、配无线调试或改 adb 密钥。AI 启动应用前先用命名会话 screen-preflight（help preflight），不自动降级。
 
 返回的四段（launch / act / handoff in）：
   【做了什么】 每一步做了什么、等到了什么或等到时间没等到、哪个停止条件触发了（只有事实，没有“成功/失败”的判断）
@@ -65,6 +65,7 @@ class VScreenOffloadHandler(internal val context: Context) : NativeOffloadHandle
 
 命令：
   launch <应用名|包名> [--landscape|--portrait] [--restart]
+        AI 启动前必须 screen-preflight；预检不启动应用，先核对同一实例。
         打开应用（找不到就 apps 关键词）。副屏方向按应用声明的方向建；被系统缩放会自动处理。
         返回四段；【做了什么】里还会列出你以前给这个应用记的 note、存的段、暂停/继续步骤。
         --restart 冷启动；--landscape / --portrait 指定副屏方向
@@ -95,6 +96,7 @@ class VScreenOffloadHandler(internal val context: Context) : NativeOffloadHandle
         不唤醒、不输入、不读取主屏；--snapshot 不能和 --max-nodes / --max-depth 一起使用。
   dump [--max-nodes N] [--max-depth N]
         只读当前已拥有副屏的原生无障碍树；不会连接、接管、唤醒、取消 idle geometry，也不会读取主屏。
+        dump 是预览；源码请用 node-list、node-text，详见 help nodes。
         --max-nodes 1..200；--max-depth 0..20；无活动副屏返回 NO_OWNED_SCREEN。
   note [文字] | note pause "<步骤>" | note resume "<步骤>" | note realtime on|off | note delete <编号|pause|resume|段名>
         给当前应用记笔记（不带参数 = 列出笔记、段和暂停/继续步骤）。下次 launch 会列出来。
@@ -143,7 +145,7 @@ class VScreenOffloadHandler(internal val context: Context) : NativeOffloadHandle
         修复 status 里列出的问题（会改系统设置或在主屏打开设置页：先征得用户同意）
 
 用户接管或重启之后：下一次 launch 或 act 返回的【现在】就算重新看过画面，不需要别的命令（没有 resume）。
-用户在悬浮窗上点“停止”时，只有用户能交还；关掉悬浮窗只是释放副屏，之后直接 launch。
+用户在悬浮窗上点“停止”时，只有用户能交还；关掉悬浮窗只是释放副屏，之后重新 screen-preflight。
 命令行的完整输出也存在 VSCREEN_SHOT_DIR 下的 last.txt（默认 TMPDIR/vscreen-shots/last.txt），输出太长或重定向出问题时读这个文件。
 
 规则：

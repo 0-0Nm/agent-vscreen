@@ -44,23 +44,23 @@ internal fun VScreenOffloadHandler.doLaunch(sid: String, pkg: String, orient: Bo
     val declared = VScreenShell.appOrientation(context, pkg, null)
     val ranAs = VScreenMap.profile(pkg)["orientation"]?.let { it == "landscape" }
     val want = orient ?: declared ?: ranAs ?: VScreenShell.naturalLandscape(context)
+    val d0 = BackgroundOperation.checkedScreen(sid)
     VScreenKnowledge.startJourney(sid, pkg)
     VScreenKnowledge.touch(sid, pkg)
-    val d0 = BackgroundOperation.acquire(sid, create = true, landscape = want)
-    if (BackgroundOperation.nativeLandscape(d0) != want) {
-        BackgroundOperation.rebuild(sid, want)
-        facts.done += "副屏按${if (want) "横屏" else "竖屏"}重建（${when { orient != null -> "你指定的"; declared != null -> "应用声明的"; ranAs != null -> "它上次实际运行的"; else -> "设备自然方向" }}）"
-    }
+    if (BackgroundOperation.nativeLandscape(d0) != want)
+        throw ActionError("PREFLIGHT_ORIENTATION", "方向不同；未重新建屏。确认可释放后按目标方向重新预检")
     val mode = if (restart || depth > 0) VScreenShell.LaunchMode.RESTART else VScreenShell.LaunchMode.ROOT
     var needRefit: Boolean? = null
     var needUnscale: Double? = null
     var landed: String? = null
-    BackgroundOperation.agentAction(sid, null, isRead = false, describe = "启动 $pkg", freshPage = true) { d ->
+    BackgroundOperation.agentAction(sid, d0.generation, isRead = false, describe = "启动 $pkg", freshPage = true) { d ->
         synchronized(wmFitted) { wmFitted[d.displayId]?.takeIf { it != pkg }?.let { wmFitted.remove(d.displayId) } }?.let {
             VScreenShell.run(arrayOf("wm", "size", "reset", "-d", d.displayId.toString())); syncRotation(d)
             facts.done += "副屏逻辑尺寸还原（上一个应用 $it 改过）"
         }
-        val r = VScreenShell.launch(d.displayId, pkg, null, mode)
+        val r = VScreenShell.launch(d.displayId, pkg, null, mode, guard = {
+            if (d !== d0 || BackgroundOperation.checkedScreen(sid) !== d) throw ActionError("STALE_SCREEN", "预检实例已变化")
+        })
         if (!r.ok) throw ActionError(r.code, r.message)
         facts.done += if (mode == VScreenShell.LaunchMode.RESTART) "冷启动 $pkg" else "打开 $pkg"
         VScreenPerception.ensure(d)
@@ -95,10 +95,9 @@ internal fun VScreenOffloadHandler.doLaunch(sid: String, pkg: String, orient: Bo
                 facts.attention += "处理后 $pkg 仍被系统缩放（${gs?.let { "%.2f".format(it) } ?: "?"} 倍），画面右侧/下方可能被裁。用户可手动：" + VScreenShell.downscaleSettingHint()
         }
     }
-    needRefit?.let { land ->
-        BackgroundOperation.rebuild(sid, land)
-        facts.done += "$pkg 启动后把画面转成${if (land) "横屏" else "竖屏"}：副屏按${if (land) "横屏" else "竖屏"}重建后重开"
-        return doLaunch(sid, pkg, land, true, depth + 1, facts)
+    if (needRefit != null) {
+        facts.attention += "页面已旋转，不自动重建预检副屏。请核对方向。"
+        return facts
     }
     needUnscale?.let { gs ->
         val fix = BackgroundOperation.disableDownscale(pkg)
@@ -163,11 +162,12 @@ private fun VScreenOffloadHandler.handoffIn(sid: String, pkgArg: String?): Nativ
     if (VScreenStore.ruleFor(pick.pkg) == VScreenStore.Rule.BLOCK)
         throw ActionError("APP_BLOCKED", "用户禁止后台操作 ${pick.pkg}（ATVSX › 应用限制），不能接手它")
     val want = VScreenShell.appOrientation(context, pick.pkg, null) ?: VScreenMap.profile(pick.pkg)["orientation"]?.let { it == "landscape" }
-    var d0 = BackgroundOperation.acquire(sid, create = true, landscape = want)
-    if (want != null && BackgroundOperation.nativeLandscape(d0) != want) d0 = BackgroundOperation.rebuild(sid, want)
+    val d0 = BackgroundOperation.checkedScreen(sid)
+    if (want != null && BackgroundOperation.nativeLandscape(d0) != want) throw ActionError("PREFLIGHT_ORIENTATION", "交接前需匹配方向")
     VScreenShell.taskIdOn(d0.displayId, pick.pkg)?.takeIf { it != pick.taskId }?.let { VScreenRemoteDisplay.removeTask(it, d0.displayId) }
     val done = ArrayList<String>()
-    BackgroundOperation.agentAction(sid, null, isRead = false, describe = "接力：把主屏的 ${pick.pkg} 移到副屏") { d ->
+    BackgroundOperation.agentAction(sid, d0.generation, isRead = false, describe = "接力：把主屏的 ${pick.pkg} 移到副屏") { d ->
+        if (BackgroundOperation.checkedScreen(sid) !== d) throw ActionError("STALE_SCREEN", "预检已失效")
         val m = VScreenHandoff.move(pick.taskId, pick.pkg, d.displayId)
         if (!m.ok) throw ActionError("HANDOFF_DENIED", "系统没有让 ${pick.pkg} 移到副屏（${m.detail}），用户的应用仍在主屏没被改动。" +
             "替代：launch ${pick.pkg} 在副屏另开一份，或请用户自己操作")

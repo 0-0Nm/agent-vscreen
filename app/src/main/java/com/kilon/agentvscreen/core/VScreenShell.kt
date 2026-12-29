@@ -34,7 +34,8 @@ internal object VScreenShell {
     /** ROOT: an app already on the background screen goes back to its first page (default). KEEP: just bring it forward. RESTART: force-stop first. */
     enum class LaunchMode { ROOT, KEEP, RESTART }
 
-    fun launch(displayId: Int, pkg: String, activity: String?, mode0: LaunchMode = LaunchMode.ROOT, intent: List<String>? = null): Outcome {
+    fun launch(displayId: Int, pkg: String, activity: String?, mode0: LaunchMode = LaunchMode.ROOT, intent: List<String>? = null, guard: () -> Unit = {}): Outcome {
+        guard()
         val clean = pkg.trim()
         if (clean.isEmpty()) return fail("INVALID_ARGS", "缺少包名")
         // v22 传送门: with an explicit intent (deep link / shortcut / learned page) the app is
@@ -47,6 +48,7 @@ internal object VScreenShell {
         val what = if (intent != null) intent.joinToString(" ") else component
         var prefix = ""
         if (mode == LaunchMode.RESTART) {
+            guard()
             val r = run(arrayOf("am", "force-stop", targetPkg), 8_000L)
             prefix = if (r.exitCode == 0) "已结束 $targetPkg 并冷启动；" else "结束 $targetPkg 失败（${r.combined.take(80)}），仍尝试启动；"
             Thread.sleep(300)
@@ -60,6 +62,7 @@ internal object VScreenShell {
                 // Back to the first page: drop the background screen's own task
                 // (the app keeps running, the user's copy on the main screen is
                 // untouched), then start a fresh task below.
+                guard()
                 val removed = VScreenRemoteDisplay.removeTask(taskId, displayId)
                 prefix = if (removed.getOrNull() == true) { Thread.sleep(250); "已关闭副屏上的旧页面栈，" }
                 else "无法关闭旧页面栈（${removed.exceptionOrNull()?.message ?: "系统拒绝"}），新开一个任务，"
@@ -74,8 +77,10 @@ internal object VScreenShell {
             "am", "start", "-W", "--display", displayId.toString(),
             "--windowingMode", "1", "-f", "0x18000000",
         ) + target.toTypedArray()
+        guard()
         var r = run(argv, 15_000L)
         if (r.combined.contains("Unknown option") || r.combined.contains("windowingMode")) {
+            guard()
             r = run(arrayOf("am", "start", "-W", "--display", displayId.toString(), "-f", "0x18000000") + target.toTypedArray(), 15_000L)
         }
         val out = r.combined.trim()
