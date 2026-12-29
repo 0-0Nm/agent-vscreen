@@ -18,7 +18,7 @@ internal object NodeContent {
     private fun fail(code: String): Nothing = throw Op.ActionError(code, code)
     private fun checkArgs(ok: Boolean) { if (!ok) fail("INVALID_ARGS") }
 
-    fun run(ctx: Context, sid: String, args: List<String>): NativeOffloadResult {
+    fun run(ctx: Context, sid: String, args: List<String>, bridge: ExportBridge? = null): NativeOffloadResult {
         fun error(code: String) = NativeOffloadResult(1, JSONObject().put("ok", false).put("code", code).toString())
         if (!gate.tryAcquire()) return error("NODE_BUSY")
         try {
@@ -168,6 +168,11 @@ internal object NodeContent {
                         recheck()
                         val dir = ctx.getExternalFilesDir(null) ?: fail("NO_STORAGE")
                         val dest = TextWindow.store(File(dir, "node-exports"), bytes, digest, ::guard, ::recheck)
+                        if (bridge != null) {
+                            val ticket = bridge.issue(ExportBridge.Scope(sid, id, d.generation, pkg), dest, bytes)
+                            try { recheck() } catch (e: Exception) { bridge.revoke(ticket, sid); throw e }
+                            out.put("ticket", ticket).put("block", ExportBridge.BLOCK).put("ttlMs", ExportBridge.TTL)
+                        }
                         out.put("file", dest.absolutePath).put("verifiedAgainstExpected", expected != null)
                     } else {
                         val page = TextWindow.read(text, offset, limit)

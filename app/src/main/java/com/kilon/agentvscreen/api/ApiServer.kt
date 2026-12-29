@@ -1,6 +1,9 @@
 package com.kilon.agentvscreen.api
 
 import android.content.Context
+import com.kilon.agentvscreen.cmd.ExportBridge
+import com.kilon.agentvscreen.cmd.NodeContent
+import com.kilon.agentvscreen.core.BackgroundOperation as BridgeOp
 import com.kilon.agentvscreen.BuildConfig
 import com.kilon.agentvscreen.cmd.NativeOffloadRequest
 import com.kilon.agentvscreen.cmd.NativeOffloadResult
@@ -136,6 +139,7 @@ class ApiServer(private val ctx: Context) {
     }
 
     @Synchronized fun stop() {
+        bridge.clear()
         RenderStudio.stopLocal()
         listenerGeneration.invalidate()
         retry?.interrupt(); retry = null
@@ -286,6 +290,7 @@ class ApiServer(private val ctx: Context) {
         lastClient = r.headers["user-agent"]?.take(60)
         lastCaller = r.caller
         return when {
+            r.path == "/v1/node-transfer" -> transfer(r)
             r.path == "/v1/designs" -> if (r.method == "POST") {
                 val res = designCommand(listOf("design-submit", r.bodyText), sessionOf(r))
                 Resp.json(JSONObject(res.output), if (res.exitCode == 0) 200 else 400)
@@ -296,6 +301,44 @@ class ApiServer(private val ctx: Context) {
             r.path == "/mcp" -> if (r.method == "POST") Mcp.handle(this, r) else Resp(405, "text/plain", "MCP: POST JSON-RPC (no SSE stream)".toByteArray(), mapOf("Allow" to "POST"))
             else -> Resp.err(404, "NOT_FOUND", r.path)
         }
+    }
+
+    private val bridge = ExportBridge { android.os.SystemClock.elapsedRealtime() }
+    private val receiving = java.util.concurrent.Semaphore(1)
+    private fun transfer(r: Req): Resp {
+        fun denied() = Resp.err(403, "TRANSFER_DENIED", "No active local export")
+        val sid = r.headers["x-vscreen-session"] ?: return denied()
+        if (r.method != "POST" || r.peer?.isLoopbackAddress != true || r.viaBuiltinTailnet ||
+            "x-vscreen-tailnet" in r.headers || "origin" in r.headers || !ExportBridge.named(sid) ||
+            !r.headers["authorization"].orEmpty().startsWith("Bearer ") || r.query.isNotEmpty() ||
+            r.body.size !in 1..1024) return denied()
+        if (!receiving.tryAcquire()) return Resp.err(409, "BUSY", "Retry later")
+        try {
+            val req = JSONObject(r.bodyText)
+            val ticket = req.optString("ticket")
+            when (req.getString("op")) {
+                "node-export" -> {
+                    val args = mutableListOf("node-export", req.getString("ref"))
+                    if (req.has("expected")) args.add(req.getString("expected"))
+                    val reply = NodeContent.run(ctx, sid, args, bridge)
+                    return Resp.json(JSONObject(reply.output), if (reply.exitCode == 0) 200 else 400)
+                }
+                "close" -> { bridge.revoke(ticket, sid); return Resp.json(JSONObject().put("ok", true)) }
+                "read" -> {
+                    val offset = req.getString("offset").toIntOrNull() ?: return denied()
+                    val block = bridge.read(ticket, sid, offset) { scope ->
+                        val d = BridgeOp.acquireExistingOwned(sid)
+                        val s = BridgeOp.state.value
+                        !s.userStopped && !s.idle && s.takeoverSessionId == null && s.ownerSessionId == sid &&
+                            d.generation == scope.generation && d.displayId == scope.display &&
+                            com.kilon.agentvscreen.core.VScreenShell.topPackage(d.displayId) == scope.pkg
+                    } ?: return denied()
+                    return Resp(200, "application/octet-stream", block)
+                }
+                else -> return denied()
+            }
+        } catch (_: Exception) { return denied() }
+        finally { receiving.release() }
     }
 
     private fun authorized(r: Req): Boolean {
