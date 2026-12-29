@@ -439,7 +439,7 @@ class ApiServer(private val ctx: Context) {
         }
         val session = sessionOf(r, json)
         val res = exec(argv, session)
-        val shots = if (argv.firstOrNull() in setOf("queue", "design-capture", "design-submit", "design-review", "dump", "node-list", "node-text", "node-export")) emptyList() else ShotStore.refs(res.output)
+        val shots = if (argv.firstOrNull() in setOf("queue", "design-capture", "design-submit", "design-review", "dump", "node-watch", "node-list", "node-text", "node-export")) emptyList() else ShotStore.refs(res.output)
         val textWithUrls = if (shots.isEmpty()) res.output else ShotStore.IN_TEXT.replace(res.output) { shotUrl(it.groupValues[1], r) }
         // 1.1: a command whose output is JSON (status, --json) is also given parsed as `data`, and its own "ok": false
         // makes the exit non-zero; an error's code is given as `code` — callers never parse text to know the outcome.

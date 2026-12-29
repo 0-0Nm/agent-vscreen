@@ -4,6 +4,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TextWindowTest {
+    @Test fun transientReturnIsNotLost() {
+        val t = TextWindow.Transitions()
+        t.add(0, "a", false); t.add(50, "a", false); t.add(100, "b", true); t.add(190, "a", false)
+        assertTrue(t.returned)
+        assertEquals(listOf(100L, 190L), t.times)
+        assertFalse(t.cut)
+    }
+    @Test fun historyIsBounded() {
+        val t = TextWindow.Transitions()
+        repeat(34) { t.add(it.toLong(), it.toString(), it > 0) }
+        assertEquals(33, t.count)
+        assertEquals(16, t.times.size)
+        assertTrue(t.cut)
+        assertFalse(t.returned)
+    }
     @Test fun mixedTextRoundTrips() {
         for (limit in listOf(2, 3, 2047, 2048, 2049, 8192)) {
             val input = "中🚀\r\n\t…".repeat(12000)

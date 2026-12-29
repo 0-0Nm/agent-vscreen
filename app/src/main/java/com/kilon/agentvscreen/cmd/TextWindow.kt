@@ -6,6 +6,24 @@ import java.security.MessageDigest
  * Offsets and limits are UTF-16 units; the caller must bind all pages to one snapshot.
  * A final page only means end of observed text, not end of the original file. */
 internal object TextWindow {
+    // Per-command only. No node objects, source text or digests returned to caller.
+    class Transitions {
+        private var previous: String? = null
+        private var away = false
+        val times = mutableListOf<Long>()
+        var count = 0; private set
+        var returned = false; private set
+        val cut get() = count > times.size
+        fun add(elapsed: Long, current: String, different: Boolean) {
+            if (previous != null && previous != current) {
+                count++
+                if (times.size < 16) times.add(elapsed)
+            }
+            if (away && !different) returned = true
+            away = different
+            previous = current
+        }
+    }
     data class Page(val text: String, val next: Int?, val observedLength: Int)
 
     fun read(source: String, offset: Int, limit: Int): Page {

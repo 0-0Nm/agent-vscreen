@@ -11,7 +11,7 @@ import java.io.File
 
 /** No retained nodes, text or cross-session cursor table. References identify observations, not authority. */
 internal object NodeContent {
-    val commands = setOf("node-wait", "node-list", "node-text", "node-export")
+    val commands = setOf("node-watch", "node-wait", "node-list", "node-text", "node-export")
     private val deltas = TextWindow.Deltas()
     private val gate = java.util.concurrent.Semaphore(1)
     private val sha = Regex("[0-9a-f]{64}")
@@ -23,12 +23,13 @@ internal object NodeContent {
         if (!gate.tryAcquire()) return error("NODE_BUSY")
         try {
             val cmd = args.firstOrNull() ?: fail("INVALID_ARGS")
-            val waiting = cmd == "node-wait"
+            val watch = cmd == "node-watch"
+            val waiting = watch || cmd == "node-wait"
             val list = cmd == "node-list"
             val export = cmd == "node-export"
             checkArgs(when (cmd) {
                 "node-list" -> args.size == 1 || (args.size == 2 && sha.matches(args[1]))
-                "node-wait" -> args.size == 3 && (args[2].toIntOrNull() ?: 0) in 100..5000
+                "node-watch", "node-wait" -> args.size == 3 && (args[2].toIntOrNull() ?: 0) in 100..5000
                 "node-text" -> args.size in 2..4
                 "node-export" -> args.size == 2 || (args.size == 3 && sha.matches(args[2]))
                 else -> false
@@ -120,7 +121,11 @@ internal object NodeContent {
                     if (!node.refresh() || !allowed(node, window) || node.window?.displayId != id) fail("STALE_NODE")
                     if (waiting) {
                         val signal = A11y.Companion.Signal(pkg, window)
-                        val end = android.os.SystemClock.elapsedRealtime() + args[2].toLong()
+                        val start = android.os.SystemClock.elapsedRealtime()
+                        val end = start + args[2].toLong()
+                        val resource = node.viewIdResourceName
+                        val kind = node.className?.toString()
+                        val history = if (watch) TextWindow.Transitions() else null
                         var probes = 0
                         var wakeups = 0
                         var changed = false
@@ -130,18 +135,30 @@ internal object NodeContent {
                             while (true) {
                                 guard()
                                 if (!node.refresh() || !allowed(node, window) || node.window?.displayId != id) fail("STALE_NODE")
+                                if (watch && (node.viewIdResourceName != resource || node.className?.toString() != kind)) fail("STALE_NODE")
                                 val value = node.text ?: fail("STALE_NODE")
-                                if (value.length > 4194304) fail("TEXT_TOO_LARGE")
+                                if (value.length > (if (watch) 131072 else 4194304)) fail("TEXT_TOO_LARGE")
                                 probes++
                                 val observed = TextWindow.stamp(value.toString(), ::guard).sha256
-                                if (key(node, path.joinToString("."), observed) != args[1]) { changed = true; break }
+                                val different = key(node, path.joinToString("."), observed) != args[1]
+                                if (history == null) {
+                                    if (different) { changed = true; break }
+                                } else {
+                                    if (probes == 1 && different) fail("STALE_NODE")
+                                    history.add(android.os.SystemClock.elapsedRealtime() - start, observed, different)
+                                    changed = changed || different
+                                }
                                 val left = end - android.os.SystemClock.elapsedRealtime()
                                 if (left <= 0) break
-                                val pulse = signal.pulse.poll(minOf(250L, left), java.util.concurrent.TimeUnit.MILLISECONDS)
+                                val pulse = signal.pulse.poll(minOf(if (watch) 100L else 250L, left), java.util.concurrent.TimeUnit.MILLISECONDS)
                                 if (pulse != null) {
                                     wakeups++
                                     val remaining = end - android.os.SystemClock.elapsedRealtime()
-                                    if (remaining > 0) Thread.sleep(minOf(remaining, 50L))
+                                    if (!watch && remaining > 0) Thread.sleep(minOf(remaining, 50L))
+                                    if (watch) {
+                                        val delay = minOf(remaining, 50L - (android.os.SystemClock.elapsedRealtime() - (end - left)))
+                                        if (delay > 0) Thread.sleep(delay)
+                                    }
                                     signal.pulse.clear()
                                 }
                             }
@@ -150,6 +167,9 @@ internal object NodeContent {
                             A11y.syncSubscription()
                         }
                         recheck()
+                        if (history != null) out.put("transitionMs", JSONArray(history.times))
+                            .put("returnedToBaseline", history.returned).put("historyTruncated", history.cut)
+                            .put("transitionCount", history.count).put("sampledOnly", true)
                         return@agentAction out.put("changed", changed).put("timedOut", !changed).put("probes", probes).put("eventWakeups", wakeups)
                     }
                     val raw = node.text ?: fail("STALE_NODE")

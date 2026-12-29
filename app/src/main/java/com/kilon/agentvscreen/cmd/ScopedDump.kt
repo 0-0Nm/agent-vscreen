@@ -50,7 +50,7 @@ internal object ScopedDump {
             .put("maxNodes", DEFAULT_MAX_NODES).put("maxDepth", DEFAULT_MAX_DEPTH)
             .put("fieldUtf16", MAX_FIELD_CHARS).put("treeJsonUtf16", MAX_JSON_CHARS)
             .put("fieldFlags", "textTruncated/contentDescriptionTruncated").put("nodeExport", true).put("localTransfer", "POST /v1/node-transfer; named session; tools/receive_node.py")
-                .put("textCommands", "node-wait REF ms | node-list [snapshot] | node-text REF [offset [limit]] | node-export REF [expectedSha256]")
+                .put("textCommands", "node-watch REF ms | node-wait REF ms | node-list [snapshot] | node-text REF [offset [limit]] | node-export REF [expectedSha256]")
                 .put("offsetUnit", "UTF-16").put("maxPage", 8192).put("maxObservedUtf16", 4194304))
         .put("dom", "render tree/inspect: ATVSX preview only, not third-party WebViews")
         .put("actions", "act: steps separated by ; with until conditions")
