@@ -346,6 +346,8 @@ class ApiServer(private val ctx: Context) {
             val reply=queueReply(session, argv.drop(1))
             return NativeOffloadResult(if(reply.optBoolean("ok")) 0 else 1,reply.toString())
         }
+        if (argv.firstOrNull() in com.kilon.agentvscreen.cmd.NodeContent.commands)
+            return com.kilon.agentvscreen.cmd.NodeContent.run(ctx, session, argv)
         if (argv == listOf("capabilities")) return NativeOffloadResult(0,
             JSONObject().put("ok", true).put("data", com.kilon.agentvscreen.cmd.ScopedDump.capabilities()).toString() + "\n")
         if (argv.firstOrNull()=="status") return handler.handle(NativeOffloadRequest(listOf("vscreen")+argv,session))
@@ -394,7 +396,7 @@ class ApiServer(private val ctx: Context) {
         }
         val session = sessionOf(r, json)
         val res = exec(argv, session)
-        val shots = if (argv.firstOrNull() in setOf("queue", "design-capture", "design-submit", "design-review")) emptyList() else ShotStore.refs(res.output)
+        val shots = if (argv.firstOrNull() in setOf("queue", "design-capture", "design-submit", "design-review", "dump", "node-list", "node-text", "node-export")) emptyList() else ShotStore.refs(res.output)
         val textWithUrls = if (shots.isEmpty()) res.output else ShotStore.IN_TEXT.replace(res.output) { shotUrl(it.groupValues[1], r) }
         // 1.1: a command whose output is JSON (status, --json) is also given parsed as `data`, and its own "ok": false
         // makes the exit non-zero; an error's code is given as `code` — callers never parse text to know the outcome.

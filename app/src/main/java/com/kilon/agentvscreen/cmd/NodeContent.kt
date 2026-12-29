@@ -1,0 +1,133 @@
+package com.kilon.agentvscreen.cmd
+
+import android.content.Context
+import android.view.accessibility.AccessibilityNodeInfo
+import com.kilon.agentvscreen.core.BackgroundOperation as Op
+import com.kilon.agentvscreen.core.VScreenShell
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+/** No retained nodes, text or cross-session cursor table. References identify observations, not authority. */
+internal object NodeContent {
+    val commands = setOf("node-list", "node-text", "node-export")
+    private val gate = java.util.concurrent.Semaphore(1)
+    private val sha = Regex("[0-9a-f]{64}")
+    private fun fail(code: String): Nothing = throw Op.ActionError(code, code)
+    private fun checkArgs(ok: Boolean) { if (!ok) fail("INVALID_ARGS") }
+
+    fun run(ctx: Context, sid: String, args: List<String>): NativeOffloadResult {
+        fun error(code: String) = NativeOffloadResult(1, JSONObject().put("ok", false).put("code", code).toString())
+        if (!gate.tryAcquire()) return error("NODE_BUSY")
+        try {
+            val cmd = args.first()
+            val list = cmd == "node-list"
+            val export = cmd == "node-export"
+            checkArgs(when (cmd) {
+                "node-list" -> args.size == 1
+                "node-text" -> args.size in 2..4
+                "node-export" -> args.size == 2 || (args.size == 3 && sha.matches(args[2]))
+                else -> false
+            })
+            val path = if (list) emptyList() else {
+                val token = args[1]
+                checkArgs(token.length <= 210 && sha.matches(token.substringAfter(':', "")))
+                token.substringBefore(':').split('.').map { it.toIntOrNull() ?: fail("INVALID_ARGS") }
+                    .also { checkArgs(it.size in 1..21 && it.all { i -> i in 0..4095 }) }
+            }
+            val offset = if (!export && args.size >= 3) args[2].toIntOrNull() ?: fail("INVALID_ARGS") else 0
+            val limit = if (args.size == 4) args[3].toIntOrNull() ?: fail("INVALID_ARGS") else 4096
+            checkArgs(offset >= 0 && limit in 2..8192)
+            val result = Op.agentAction(sid, null, isRead = true, describe = "读取副屏文本", strictReadOnly = true) { d ->
+                val id = d.displayId
+                fun guard() {
+                    val s = Op.state.value
+                    if (id <= 0 || s.userStopped || s.takeoverSessionId != null || s.generation != d.generation ||
+                        s.displayId != id || s.ownerSessionId != sid || Op.acquireExistingOwned(sid) !== d) fail("STALE_SCREEN")
+                }
+                guard()
+                val pkg = VScreenShell.topPackage(id) ?: fail("NO_TARGET")
+                if (pkg == ctx.packageName) fail("NO_TARGET")
+                fun recheck() {
+                    if (VScreenShell.topPackage(id) != pkg) fail("TARGET_CHANGED")
+                    guard()
+                }
+                val roots = Op.nodeRoots(id).filter { it.packageName?.toString() == pkg && it.window?.displayId == id }
+                if (roots.isEmpty()) fail("NO_TARGET_TREE")
+                val scope = "$sid/${d.generation}/$id/$pkg"
+                fun allowed(n: AccessibilityNodeInfo, window: Int) = n.windowId == window &&
+                    n.packageName?.toString() == pkg && !n.isPassword
+                fun key(n: AccessibilityNodeInfo, route: String, digest: String) =
+                    TextWindow.reference(scope, n.windowId, route, n.viewIdResourceName, n.className?.toString(), digest)
+                val out = JSONObject().put("targetPackage", pkg).put("sourceComplete", JSONObject.NULL)
+                if (list) {
+                    val items = JSONArray()
+                    var visited = 0
+                    var chars = 0
+                    var cut = false
+                    val start = System.nanoTime()
+                    fun visit(n: AccessibilityNodeInfo, window: Int, route: String, depth: Int) {
+                        guard()
+                        if (++visited > 200 || System.nanoTime() - start > 4_000_000_000L) { cut = true; return }
+                        if (!allowed(n, window)) return
+                        val t = n.text
+                        if (!t.isNullOrEmpty()) {
+                            if (t.length > 4_194_304 - chars) { cut = true; return }
+                            chars += t.length
+                            val text = t.toString()
+                            val digest = TextWindow.digest(TextWindow.bytes(text))
+                            items.put(JSONObject().put("ref", key(n, route, digest)).put("lengthUtf16", text.length)
+                                .put("preview", TextWindow.read(text, 0, 32).text))
+                        }
+                        if (depth == 20) { if (n.childCount > 0) cut = true; return }
+                        for (i in 0 until n.childCount) {
+                            if (cut || i >= 200 || visited >= 200 || System.nanoTime() - start > 4_000_000_000L) { cut = true; break }
+                            val child = n.getChild(i)
+                            if (child == null) { cut = true; break }
+                            visit(child, window, "$route.$i", depth + 1)
+                        }
+                    }
+                    for ((index, root) in roots.withIndex()) {
+                        if (cut) break
+                        visit(root, root.windowId, index.toString(), 0)
+                    }
+                    recheck()
+                    out.put("nodes", items).put("truncated", cut)
+                } else {
+                    var node = roots.getOrNull(path.first()) ?: fail("STALE_NODE")
+                    val window = node.windowId
+                    if (!allowed(node, window)) fail("STALE_NODE")
+                    for (index in path.drop(1)) {
+                        guard()
+                        if (index >= node.childCount) fail("STALE_NODE")
+                        node = node.getChild(index) ?: fail("STALE_NODE")
+                        if (!allowed(node, window)) fail("STALE_NODE")
+                    }
+                    if (!node.refresh() || !allowed(node, window) || node.window?.displayId != id) fail("STALE_NODE")
+                    val text = node.text?.toString() ?: fail("STALE_NODE")
+                    if (text.length > 4_194_304) fail("TEXT_TOO_LARGE")
+                    val bytes = TextWindow.bytes(text)
+                    val digest = TextWindow.digest(bytes)
+                    if (key(node, path.joinToString("."), digest) != args[1]) fail("STALE_NODE")
+                    out.put("sha256", digest).put("bytes", bytes.size).put("lengthUtf16", text.length)
+                    if (export) {
+                        val expected = args.getOrNull(2)
+                        if (expected != null && expected != digest) fail("HASH_MISMATCH")
+                        recheck()
+                        val dir = ctx.getExternalFilesDir(null) ?: fail("NO_STORAGE")
+                        val dest = TextWindow.store(File(dir, "node-exports"), bytes, digest, ::recheck)
+                        out.put("file", dest.absolutePath).put("verifiedAgainstExpected", expected != null)
+                    } else {
+                        val page = TextWindow.read(text, offset, limit)
+                        recheck()
+                        out.put("text", page.text).put("offset", offset).put("next", page.next ?: JSONObject.NULL)
+                    }
+                }
+            }
+            return NativeOffloadResult(0, JSONObject().put("ok", true).put("data", result).toString())
+        } catch (e: Op.ActionError) { return error(e.code) }
+        catch (_: IllegalArgumentException) { return error("INVALID_RANGE_OR_ENCODING") }
+        catch (_: Exception) { return error("NODE_READ_OR_WRITE_FAILED") }
+        finally { gate.release() }
+    }
+}
