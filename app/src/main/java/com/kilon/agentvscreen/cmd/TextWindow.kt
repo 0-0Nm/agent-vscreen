@@ -7,6 +7,8 @@ import java.security.MessageDigest
  * A final page only means end of observed text, not end of the original file. */
 internal object TextWindow {
     // Per-command only. No node objects, source text or digests returned to caller.
+    fun staleWait(probe: Int, different: Boolean, identityChanged: Boolean): Boolean =
+        identityChanged || (probe == 1 && different)
     class Transitions {
         private var previous: String? = null
         private var away = false

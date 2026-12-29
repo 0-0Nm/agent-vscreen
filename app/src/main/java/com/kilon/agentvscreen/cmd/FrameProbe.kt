@@ -69,13 +69,14 @@ internal object FrameProbe {
             }
             last = grid; version = v; delivered = stamp; samples++
         }
-        fun summary() = JSONObject().put("samples", samples).put("duplicatePolls", duplicates)
+        fun summary(local: Boolean = false) = JSONObject().put("samples", samples).put("duplicatePolls", duplicates)
             .put("comparedPairs", (samples - 1).coerceAtLeast(0)).put("sampledOnly", true)
             .put("changedPairs", if (samples >= 2) changedPairs else JSONObject.NULL)
             .put("peakChangedOf1024", if (samples >= 2) peak else JSONObject.NULL)
             .put("peakAtMs", if (peakMs >= 0) peakMs else JSONObject.NULL)
             .put("cells4x4", if (samples >= 2) JSONArray(zones.toList()) else JSONObject.NULL)
-            .put("cellOrder", "frame top-left, row-major 0..15; counts summed across pairs, not tap coordinates")
+            .put("gridScope", if (local) "sourceRectLTRB" else "frame")
+            .put("cellOrder", "relative to gridScope, top-left row-major 0..15; counts summed across pairs, not tap coordinates")
             .put("totalChangedSamples", if (samples >= 2) changedSamples else JSONObject.NULL)
             .put("timeline", timeline).put("timelineTruncated", changedPairs > timeline.length())
             .put("observation", when { samples == 0 -> "NO_NEW_FRAME"; samples == 1 -> "NO_PAIR"
@@ -171,7 +172,7 @@ internal object FrameProbe {
                     verify()
                 }
                 if (capture) out.put("peakImage", jpeg != null).put("sampleOnly", true)
-                out.put("windowMs", ms).put("motion", stats.summary())
+                out.put("windowMs", ms).put("motion", stats.summary(cellIndex != null))
             }
             jpeg?.let { bytes ->
                 val d = Op.acquireExistingOwned(sid)

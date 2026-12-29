@@ -137,16 +137,17 @@ internal object NodeContent {
                                 guard()
                                 if (!FrameProbe.readable(pkg)) fail("APP_BLOCKED")
                                 if (!node.refresh() || !allowed(node, window) || node.window?.displayId != id) fail("STALE_NODE")
-                                if (watch && (node.viewIdResourceName != resource || node.className?.toString() != kind)) fail("STALE_NODE")
+                                val replaced = node.viewIdResourceName != resource || node.className?.toString() != kind
+                                if (replaced) fail("STALE_NODE")
                                 val value = node.text ?: fail("STALE_NODE")
                                 if (value.length > (if (watch) 131072 else 4194304)) fail("TEXT_TOO_LARGE")
                                 probes++
                                 val observed = TextWindow.stamp(value.toString(), ::guard).sha256
                                 val different = key(node, path.joinToString("."), observed) != args[1]
+                                if (TextWindow.staleWait(probes, different, replaced)) fail("STALE_NODE")
                                 if (history == null) {
                                     if (different) { changed = true; break }
                                 } else {
-                                    if (probes == 1 && different) fail("STALE_NODE")
                                     history.add(android.os.SystemClock.elapsedRealtime() - start, observed, different)
                                     changed = changed || different
                                 }

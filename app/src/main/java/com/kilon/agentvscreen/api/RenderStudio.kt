@@ -29,6 +29,11 @@ internal object RenderPolicy {
     </style><body><small>ATVSX / MOTION</small><h1>潮汐之间</h1><div class="sky"><div id="sun"></div></div>
     <p>开启悬浮预览，点 ▶ 观察日轮移动。工作台保留快照。</p></body></html>"""
     const val LIMIT = 6 * 1024 * 1024
+    fun acceptsArity(args: List<String>): Boolean = when (args.firstOrNull()) {
+        "close", "reload", "relinquish", "demo", "capture", "status", "request" -> args.size == 1
+        "open", "project", "zip" -> args.size == 2 || args.size == 4
+        else -> true // DOM has its own validation.
+    }
     fun validSize(w: Int, h: Int) = w in 240..1600 && h in 240..2400 && w * h <= 2400000
     fun page(html: String, bundle:Boolean=false): String {
         require(html.isNotBlank() && html.length <= LIMIT)
@@ -110,6 +115,7 @@ internal object RenderStudio {
     fun stopLocal() { main.post { dispose() } }
     fun execute(ctx: Context, session: String, args: List<String>, localZip:ByteArray?=null): Reply {
         if (args.firstOrNull() == "help" || args.isEmpty()) return Reply(HELP)
+        if (!RenderPolicy.acceptsArity(args)) return Reply("INVALID_RENDER_ARGS", error = true)
         if (Looper.myLooper() == Looper.getMainLooper() || !busy.compareAndSet(false,true)) return Reply("RENDER_BUSY",error=true)
         val future = CompletableFuture<Reply>()
         val initialGrant = stream.value.access

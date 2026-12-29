@@ -450,7 +450,7 @@ class ApiServer(private val ctx: Context) {
         // makes the exit non-zero; an error's code is given as `code` — callers never parse text to know the outcome.
         val data = textWithUrls.trim().takeIf { it.startsWith("{") }?.let { runCatching { JSONObject(it) }.getOrNull() }
         val exit = if (res.exitCode == 0 && data?.optBoolean("ok", true) == false) 1 else res.exitCode
-        val code = data?.optString("code")?.takeIf { it.isNotBlank() } ?: ERR_CODE.find(textWithUrls)?.groupValues?.get(1)
+        val code = responseError(exit, data, textWithUrls)
         val headers = mapOf("X-VScreen-Exit" to exit.toString(), "X-VScreen-Images" to shots.joinToString(","), "X-VScreen-Session" to session) +
             (code?.let { mapOf("X-VScreen-Code" to it) } ?: emptyMap())
         return if (r.q("format") == "text" || r.headers["accept"]?.startsWith("text/plain") == true) Resp.text(textWithUrls, 200, headers)
@@ -493,6 +493,11 @@ class ApiServer(private val ctx: Context) {
         }.getOrNull()
 
         private val ERR_CODE = Regex("【错误】\\s*([A-Z][A-Z_]{2,})")
+        internal fun responseError(exit: Int, data: JSONObject?, text: String): String? = when {
+            exit == 0 -> null
+            data != null -> (data.opt("code") as? String)?.takeIf { it.matches(Regex("[A-Z][A-Z0-9_]{0,79}")) }
+            else -> ERR_CODE.find(text)?.groupValues?.get(1)
+        }
         fun parseForm(s: String): Map<String, List<String>> {
             if (s.isEmpty()) return emptyMap()
             val out = LinkedHashMap<String, MutableList<String>>()

@@ -2,6 +2,36 @@ package com.kilon.agentvscreen.api
 import org.junit.Assert.*
 import org.junit.Test
 class RenderPolicyTest {
+    @Test fun singleArgumentVerbsRejectTrailingInput() {
+        for (v in listOf("close", "relinquish", "demo", "reload", "status", "capture", "request")) {
+            assertTrue(RenderPolicy.acceptsArity(listOf(v)))
+            assertFalse(RenderPolicy.acceptsArity(listOf(v, "extra")))
+        }
+        assertTrue(RenderPolicy.acceptsArity(listOf("open", "zip")))
+        assertTrue(RenderPolicy.acceptsArity(listOf("project", "{}", "360", "760")))
+        assertFalse(RenderPolicy.acceptsArity(listOf("zip", "data", "360")))
+    }
+    @Test fun contentCannotInventAnErrorCode() {
+        val content = "【错误】EXAMPLE"
+        val json = org.json.JSONObject().put("text", content)
+        assertNull(ApiServer.responseError(0, json, content))
+        assertNull(ApiServer.responseError(1, json, content))
+        assertNull(ApiServer.responseError(0, null, content))
+        assertEquals("EXAMPLE", ApiServer.responseError(1, null, content))
+        assertEquals("STALE_NODE", ApiServer.responseError(1, json.put("code", "STALE_NODE"), content))
+    }
+    @Test fun waitRequiresValidBaselineAndStableIdentity() {
+        val t = com.kilon.agentvscreen.cmd.TextWindow
+        assertTrue(t.staleWait(1, true, false))
+        assertTrue(t.staleWait(2, false, true))
+        assertFalse(t.staleWait(1, false, false))
+        assertFalse(t.staleWait(2, true, false))
+    }
+    @Test fun localGridIsNotFullFrame() {
+        val s = com.kilon.agentvscreen.cmd.FrameProbe.Samples()
+        assertEquals("sourceRectLTRB", s.summary(true).getString("gridScope"))
+        assertEquals("frame", s.summary().getString("gridScope"))
+    }
     @Test fun compactHelpIsDiscoverable() {
         assertTrue(TaskGuide.short.length < 600)
         for (name in listOf("nodes", "frames", "waits", "sessions")) {
