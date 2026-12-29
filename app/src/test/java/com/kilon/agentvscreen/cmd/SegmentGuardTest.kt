@@ -4,6 +4,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SegmentGuardTest {
+    @Test fun observationsMustBeConsecutiveAndScoped() {
+        val g = SegmentGuard.GoalStreak("p")
+        assertFalse(g.observe("p", true))
+        assertFalse(g.observe("q", true))
+        assertFalse(g.observe("p", true))
+        assertFalse(g.observe(null, false))
+        assertFalse(g.observe("p", true))
+        assertFalse(g.observe("p", false))
+        assertFalse(g.observe("p", true))
+        assertTrue(g.observe("p", true))
+    }
     @Test fun terminalGoalIsExplicit() {
         val goal = Steps.parseAll("tap 1 2; wait-new text:详情 2s").last()
         assertTrue(goal.waitNew)

@@ -58,17 +58,17 @@ internal class Probe(private val h: VScreenOffloadHandler, private val d: VScree
     private fun where(c: Cond) = c.area?.let { "区域 [${Report.box(it)}]" } ?: "画面"
 
     /** The words of [q] seen now (accessibility first, then an OCR reading taken after this probe began). */
-    private fun seen(q: String): String? {
+    private fun seen(q: String, words: List<String>?): String? {
         val n = VScreenOcr.norm(q)
-        runCatching { BackgroundOperation.a11yTexts(d.displayId, 400) }.getOrNull()?.firstOrNull { VScreenOcr.norm(it).contains(n) }?.let { return it.take(40) }
+        words?.firstOrNull { VScreenOcr.norm(it).contains(n) }?.let { return it.take(40) }
         val r = VScreenPerception.reading(d.displayId, since, 0) ?: return null
         return r.items.firstOrNull { VScreenOcr.norm(it.text).contains(n) }?.text?.take(40)
     }
 
     /** True only when a reading taken after this probe began does not hold [q] (and the accessibility tree does not either). */
-    private fun gone(q: String): Boolean {
+    private fun gone(q: String, words: List<String>?): Boolean {
         val n = VScreenOcr.norm(q)
-        if (runCatching { BackgroundOperation.a11yTexts(d.displayId, 400) }.getOrNull()?.any { VScreenOcr.norm(it).contains(n) } == true) return false
+        if (words?.any { VScreenOcr.norm(it).contains(n) } == true) return false
         val r = VScreenPerception.reading(d.displayId, since, 0) ?: return false
         return r.items.none { VScreenOcr.norm(it.text).contains(n) }
     }
@@ -105,13 +105,17 @@ internal class Probe(private val h: VScreenOffloadHandler, private val d: VScree
         val dt = if (lastPoll == 0L) 0L else now - lastPoll
         lastPoll = now
         if (wantsText) VScreenPerception.hurry(d.displayId)
+        // All OR alternatives see one semantic snapshot for this poll, not N Binder walks.
+        val words by lazy(LazyThreadSafetyMode.NONE) {
+            runCatching { BackgroundOperation.a11yTexts(d.displayId, 400) }.getOrNull()
+        }
         val full = d.latestFrame()
         val cur = if (needDiff) full?.let { VScreenPerception.small(it) } else null
         try {
             for ((i, c) in conds.withIndex()) {
                 val hit: String? = when (c.kind) {
-                    "text" -> seen(c.text!!)?.let { "看到“$it”" }
-                    "gone" -> if (gone(c.text!!)) "画面上没有“${c.text}”了" else null
+                    "text" -> seen(c.text!!, words)?.let { "看到“$it”" }
+                    "gone" -> if (gone(c.text!!, words)) "画面上没有“${c.text}”了" else null
                     "change" -> { val b = base; if (b != null && cur != null) diff(b, cur, c).takeIf { it >= 0.02 }?.let { "${where(c)}变了（${(it * 100).roundToInt()}% 的取样点不同）" } else null }
                     "still" -> {
                         val p = prev
@@ -215,12 +219,16 @@ internal fun VScreenOffloadHandler.runSegment(sid: String, d: VScreenDisplay, st
     // Where the agent last tapped in this segment: typing must go to a field there (BackgroundOperation.typeFact).
     var lastTap: Pair<Int, Int>? = null
     fun line(s: String) { done += s }
-    fun goalSeen(target: String): Boolean {
+    var initialPackage: String? = null
+    fun goalSeen(target: String, before: Boolean = false): Boolean {
         val pkg = VScreenShell.topPackage(d.displayId) ?: throw StepRefused("NO_TARGET", "无法核对副屏应用")
+        if (before) initialPackage = pkg
+        if (pkg != initialPackage || pkg == context.packageName) throw StepRefused("TARGET_CHANGED", "目标应用变化，停止本段")
         val roots = BackgroundOperation.nodeRoots(d.displayId).filter { it.packageName?.toString() == pkg && it.window?.displayId == d.displayId }
         var count = 0
         var hasText = false
         fun seen(n: android.view.accessibility.AccessibilityNodeInfo, depth: Int, win: Int): Boolean {
+            if (count % 16 == 0) ensureSegment(sid, d)
             if (++count > 400 || depth > 32 || n.windowId != win) throw StepRefused("NO_BASELINE", "无法完整检查目标树")
             if (n.isPassword || n.packageName?.toString() != pkg) return false
             if (n.isVisibleToUser) {
@@ -236,7 +244,7 @@ internal fun VScreenOffloadHandler.runSegment(sid: String, d: VScreenDisplay, st
             return false
         }
         val hit = roots.any { seen(it, 0, it.windowId) }
-        if (!hasText || VScreenShell.topPackage(d.displayId) != pkg) throw StepRefused("NO_BASELINE", "无可靠无障碍文本，请重新观察")
+        if ((!hasText && before) || VScreenShell.topPackage(d.displayId) != pkg) throw StepRefused("NO_BASELINE", "无可靠无障碍文本，请重新观察")
         return hit
     }
     fun runOne(step: Step, label: String, depth: Int, quick: Boolean) {
@@ -263,16 +271,16 @@ internal fun VScreenOffloadHandler.runSegment(sid: String, d: VScreenDisplay, st
         if (step.waitNew) {
             val target = step.until!!.single().text!!
             val deadline = SystemClock.elapsedRealtime() + (step.untilMs ?: Steps.WAIT_DEFAULT_MS)
-            var hits = 0
+            val streak = SegmentGuard.GoalStreak(initialPackage ?: throw StepRefused("NO_BASELINE", "没有动作前基线"))
             while (true) {
                 ensureSegment(sid, d)
                 stop?.poll()?.let { stoppedBy = it; line("$label 停止条件 $it"); return }
                 val seen = goalSeen(target)
-                hits = if (seen) hits + 1 else 0
+                val met = streak.observe(initialPackage, seen)
                 ensureSegment(sid, d)
                 val left = deadline - SystemClock.elapsedRealtime()
                 if (left < 0) { missed = "第 $label 步未在时限内连续两次看到新文字"; line("$label wait-new 超时"); return }
-                if (hits >= 2) { line("$label 两次观察到目标文字（非业务成功证明）"); return }
+                if (met) { line("$label 两次观察到目标文字（非业务成功证明）"); return }
                 Thread.sleep(minOf(80L, maxOf(1L, left)))
             }
         }
@@ -295,7 +303,7 @@ internal fun VScreenOffloadHandler.runSegment(sid: String, d: VScreenDisplay, st
         // An action.
         stop?.poll()?.let { stoppedBy = it; line("$label 没做（${step.raw}）：停止条件 $it 已经满足"); return }
         val direct = goal != null && depth == 0 && step === steps[steps.lastIndex - 1]
-        if (direct && goalSeen(goal!!.until!!.single().text!!))
+        if (direct && goalSeen(goal!!.until!!.single().text!!, before = true))
             throw StepRefused("GOAL_PRESENT", "操作前已存在目标文字，未执行该动作")
         if (direct) stop?.poll()?.let { stoppedBy = it; return }
         val conds = step.until ?: if (quick || direct) null else listOf(Cond("stable", "still"))
