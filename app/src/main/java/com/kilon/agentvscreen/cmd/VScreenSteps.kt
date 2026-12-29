@@ -233,7 +233,7 @@ internal object Steps {
         return conds to max?.coerceIn(100L, MAX_WAIT_MS)
     }
 
-    const val CONDS_HELP = "text:字 | gone:字 | change[:x1,y1,x2,y2] | still[:x1,y1,x2,y2] | stable | color:x,y=#RRGGBB[~容差] | app:名字，多个用 or 连"
+    const val CONDS_HELP = "text:字 | gone:字 | change[:x1,y1,x2,y2] | still[:x1,y1,x2,y2] | stable | calm | color:x,y=#RRGGBB[~容差] | app:名字，多个用 or 连"
 
     /** One condition. */
     fun cond(s0: String): Cond {
@@ -245,6 +245,7 @@ internal object Steps {
             "text", "gone" -> { if (v.isEmpty()) throw ActionError("INVALID_STEP", "$kind: 后面写字（$s）"); Cond(s, kind, text = v) }
             "change", "changed" -> Cond(s, "change", area = area())
             "still" -> Cond(s, "still", area = area())
+            "calm" -> if (':' in s) bad(s, "calm 只支持全屏") else Cond(s, "calm")
             "stable" -> Cond(s, "still")
             "app", "activity" -> { if (v.isEmpty()) throw ActionError("INVALID_STEP", "app: 后面写包名或界面名（$s）"); Cond(s, "app", text = v) }
             "color", "colour" -> {

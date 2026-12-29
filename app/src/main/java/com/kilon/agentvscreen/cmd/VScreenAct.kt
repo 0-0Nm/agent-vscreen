@@ -40,10 +40,44 @@ internal class Probe(private val h: VScreenOffloadHandler, private val d: VScree
     private var appNow: List<String> = emptyList()
     private val wantsText = conds.any { it.kind == "text" || it.kind == "gone" }
 
-    fun close() { base?.recycle(); base = null; prev?.recycle(); prev = null }
+    private val motion = if (conds.any { it.kind == "calm" }) CalmWindow() else null
+    private var anchor: Bitmap? = null
+    private var recent: Bitmap? = null
+    private var motionStart = since
+    private var turn = d.rotation
+    private fun clearMotion() {
+        motion?.reset()
+        anchor?.recycle(); anchor = null
+        recent?.recycle(); recent = null
+    }
+    fun beginMotion() {
+        if (motion == null) return
+        clearMotion(); motionStart = SystemClock.elapsedRealtime(); turn = d.rotation
+    }
+    private fun calm(): Boolean {
+        val w = motion ?: return false
+        val frame = d.cachedFrameInfo()
+        if (frame == null || d.rotation != turn) { beginMotion(); return false }
+        if (frame.receivedAtMs <= motionStart) return false
+        val current = VScreenPerception.small(frame.bitmap)
+        val bounds = Rect(0, 0, current.width, current.height)
+        fun distance(b: Bitmap?) = b?.let { VPixels.regionDiff(it, current, bounds) } ?: -1.0
+        val result = w.add(frame.version, frame.receivedAtMs, SystemClock.elapsedRealtime(), distance(recent), distance(anchor))
+        when (result) {
+            CalmWindow.Result.IGNORE -> { current.recycle(); return false }
+            CalmWindow.Result.RESET -> { current.recycle(); clearMotion(); return false }
+            CalmWindow.Result.START -> {
+                anchor?.recycle(); anchor = VScreenPerception.small(current)
+            }
+            else -> Unit
+        }
+        recent?.recycle(); recent = current
+        return result == CalmWindow.Result.MET
+    }
+    fun close() { clearMotion(); base?.recycle(); base = null; prev?.recycle(); prev = null }
 
     /** Re-take the baseline (a kept watch starts from the moment the turn ended). */
-    fun rebase() { base?.recycle(); base = baseline(); stillMs.clear() }
+    fun rebase() { beginMotion(); base?.recycle(); base = baseline(); stillMs.clear() }
 
     private fun scaled(c: Cond, b: Bitmap): Rect? = c.area?.let { r ->
         val k = b.width.toDouble() / maxOf(1, d.width)
@@ -91,6 +125,7 @@ internal class Probe(private val h: VScreenOffloadHandler, private val d: VScree
             "text" -> "画面上没有“${c.text}”"
             "gone" -> "“${c.text}”还在"
             "change" -> "${where(c)}没有明显变化"
+            "calm" -> "未观察到持续低运动或新帧不足"
             "still" -> "${where(c)}一直在变"
             "color" -> d.latestFrame()?.takeIf { c.x in 0 until it.width && c.y in 0 until it.height }
                 ?.let { "(${c.x},${c.y}) 现在是 ${VPixels.hex(VPixels.at(it, c.x, c.y))}" } ?: "读不到 (${c.x},${c.y}) 的颜色"
@@ -117,6 +152,7 @@ internal class Probe(private val h: VScreenOffloadHandler, private val d: VScree
                     "text" -> seen(c.text!!, words)?.let { "看到“$it”" }
                     "gone" -> if (gone(c.text!!, words)) "画面上没有“${c.text}”了" else null
                     "change" -> { val b = base; if (b != null && cur != null) diff(b, cur, c).takeIf { it >= 0.02 }?.let { "${where(c)}变了（${(it * 100).roundToInt()}% 的取样点不同）" } else null }
+                    "calm" -> if (calm()) "全屏持续低运动，非加载完成证明" else null
                     "still" -> {
                         val p = prev
                         if (p != null && cur != null && diff(p, cur, c) <= 0.004) stillMs[i] = (stillMs[i] ?: 0L) + dt else stillMs[i] = 0L
@@ -320,6 +356,7 @@ internal fun VScreenOffloadHandler.runSegment(sid: String, d: VScreenDisplay, st
             }
             if (direct) { line("$label $fact；直接等新文字"); return }
             if (probe == null) { line("$label ${step.raw} → $fact"); Thread.sleep(80); return }
+            probe.beginMotion()
             val w = waitOn(d, probe, maxMs, stop)
             val waitTxt = when {
                 w.stopped != null -> { stoppedBy = w.stopped; "${s1(w.ms)} 时停止条件 ${w.stopped}" }
