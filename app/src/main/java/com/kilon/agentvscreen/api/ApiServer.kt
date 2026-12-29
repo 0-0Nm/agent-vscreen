@@ -331,6 +331,7 @@ class ApiServer(private val ctx: Context) {
                         val s = BridgeOp.state.value
                         !s.userStopped && !s.idle && s.takeoverSessionId == null && s.ownerSessionId == sid &&
                             d.generation == scope.generation && d.displayId == scope.display &&
+                            com.kilon.agentvscreen.cmd.FrameProbe.readable(scope.pkg) &&
                             com.kilon.agentvscreen.core.VScreenShell.topPackage(d.displayId) == scope.pkg
                     } ?: return denied()
                     return Resp(200, "application/octet-stream", block)

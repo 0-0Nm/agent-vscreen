@@ -52,8 +52,9 @@ internal object NodeContent {
                 }
                 guard()
                 val pkg = VScreenShell.topPackage(id) ?: fail("NO_TARGET")
-                if (pkg == ctx.packageName) fail("NO_TARGET")
+                if (pkg == ctx.packageName || !FrameProbe.readable(pkg)) fail("APP_BLOCKED")
                 fun recheck() {
+                    if (!FrameProbe.readable(pkg)) fail("APP_BLOCKED")
                     if (VScreenShell.topPackage(id) != pkg) fail("TARGET_CHANGED")
                     guard()
                 }
@@ -134,6 +135,7 @@ internal object NodeContent {
                             A11y.syncSubscription()
                             while (true) {
                                 guard()
+                                if (!FrameProbe.readable(pkg)) fail("APP_BLOCKED")
                                 if (!node.refresh() || !allowed(node, window) || node.window?.displayId != id) fail("STALE_NODE")
                                 if (watch && (node.viewIdResourceName != resource || node.className?.toString() != kind)) fail("STALE_NODE")
                                 val value = node.text ?: fail("STALE_NODE")

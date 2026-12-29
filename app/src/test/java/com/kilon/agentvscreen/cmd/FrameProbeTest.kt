@@ -4,6 +4,23 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class FrameProbeTest {
+    @Test fun peakRequiresExplicitDurationAndNamedSession() {
+        assertNull(FrameProbe.duration(listOf("frame-peak")))
+        assertNull(FrameProbe.duration(listOf("frame-peak", "3001")))
+        assertEquals(100L, FrameProbe.duration(listOf("frame-peak", "100"))!!)
+        assertTrue(FrameProbe.run("default", listOf("frame-peak", "500")) { error("no image") }.exitCode != 0)
+    }
+    @Test fun peakKeepsFirstTieAndIgnoresDuplicate() {
+        val s = FrameProbe.Samples()
+        s.add(1, 1, 1) { IntArray(1024) }
+        assertEquals(-1L, s.peakMs)
+        s.add(2, 2, 50) { IntArray(1024).also { it[0] = 255 } }
+        s.add(3, 3, 90) { IntArray(1024) }
+        assertEquals(50L, s.peakMs)
+        s.add(3, 4, 100) { error("duplicate") }
+        s.add(4, 5, 140) { IntArray(1024) { 255 } }
+        assertEquals(140L, s.peakMs)
+    }
     @Test fun mapsQuadrantsAndSumsRepeatedChanges() {
         val s = FrameProbe.Samples()
         s.add(1, 1, 0) { IntArray(1024) }
