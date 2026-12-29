@@ -4,6 +4,7 @@ import android.os.SystemClock
 import com.kilon.agentvscreen.core.BackgroundOperation as Op
 import com.kilon.agentvscreen.core.VScreenShell
 import org.json.JSONObject
+import org.json.JSONArray
 import java.util.concurrent.Semaphore
 
 internal object FrameProbe {
@@ -19,6 +20,9 @@ internal object FrameProbe {
         private var version = 0L
         private var delivered = 0L
         private var last: IntArray? = null
+        private val zones = IntArray(16)
+        private val timeline = JSONArray()
+        private var changedSamples = 0
         var samples = 0; private set
         var duplicates = 0; private set
         var changedPairs = 0; private set
@@ -31,14 +35,24 @@ internal object FrameProbe {
             val old = last
             if (old != null) {
                 var changes = 0
+                val local = IntArray(16)
                 for (i in grid.indices) {
                     val a = grid[i]; val b = old[i]
                     val r = ((a shr 16) and 255) - ((b shr 16) and 255)
                     val g = ((a shr 8) and 255) - ((b shr 8) and 255)
                     val bl = (a and 255) - (b and 255)
-                    if (r*r + g*g + bl*bl > 1600) changes++
+                    if (r*r + g*g + bl*bl > 1600) {
+                        changes++
+                        val zone = (i / 256) * 4 + (i % 32) / 8
+                        local[zone]++; zones[zone]++
+                    }
                 }
-                if (changes > 0) changedPairs++
+                if (changes > 0) {
+                    changedPairs++
+                    changedSamples += changes
+                    if (timeline.length() < 32) timeline.put(JSONObject().put("atMs", elapsed)
+                        .put("changed", changes).put("mostActiveCell", local.indices.maxByOrNull { local[it] }))
+                }
                 if (changes > peak) { peak = changes; peakMs = elapsed }
             }
             last = grid; version = v; delivered = stamp; samples++
@@ -48,6 +62,10 @@ internal object FrameProbe {
             .put("changedPairs", if (samples >= 2) changedPairs else JSONObject.NULL)
             .put("peakChangedOf1024", if (samples >= 2) peak else JSONObject.NULL)
             .put("peakAtMs", if (peakMs >= 0) peakMs else JSONObject.NULL)
+            .put("cells4x4", if (samples >= 2) JSONArray(zones.toList()) else JSONObject.NULL)
+            .put("cellOrder", "frame top-left, row-major 0..15; counts summed across pairs, not tap coordinates")
+            .put("totalChangedSamples", if (samples >= 2) changedSamples else JSONObject.NULL)
+            .put("timeline", timeline).put("timelineTruncated", changedPairs > timeline.length())
             .put("observation", when { samples == 0 -> "NO_NEW_FRAME"; samples == 1 -> "NO_PAIR"
                 changedPairs == 0 -> "NO_SAMPLED_CHANGE"; else -> "SAMPLED_CHANGE" })
     }

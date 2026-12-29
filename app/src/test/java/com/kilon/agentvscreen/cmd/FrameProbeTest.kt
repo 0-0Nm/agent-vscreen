@@ -4,6 +4,26 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class FrameProbeTest {
+    @Test fun mapsQuadrantsAndSumsRepeatedChanges() {
+        val s = FrameProbe.Samples()
+        s.add(1, 1, 0) { IntArray(1024) }
+        s.add(2, 2, 100) { IntArray(1024).also { a -> for (i in listOf(0, 31, 992, 1023, 1022)) a[i] = 255 } }
+        s.add(3, 3, 200) { IntArray(1024) }
+        val json = s.summary()
+        val cells = json.getJSONArray("cells4x4")
+        for (i in 0..15) assertEquals(when (i) { 0,3,12 -> 2; 15 -> 4; else -> 0 }, cells.getInt(i))
+        assertEquals(10, json.getInt("totalChangedSamples"))
+        assertEquals(15, json.getJSONArray("timeline").getJSONObject(0).getInt("mostActiveCell"))
+    }
+    @Test fun timelineIsBoundedAndUnavailableIsNotZero() {
+        val s = FrameProbe.Samples()
+        assertTrue(s.summary().isNull("cells4x4"))
+        for (i in 1L..40L) s.add(i, i, i) { IntArray(1024) { if (i % 2 == 0L) 255 else 0 } }
+        val json = s.summary()
+        assertEquals(32, json.getJSONArray("timeline").length())
+        assertTrue(json.getBoolean("timelineTruncated"))
+        assertEquals(39*1024, json.getInt("totalChangedSamples"))
+    }
     @Test fun boundedCommands() {
         assertEquals(0L, FrameProbe.duration(listOf("frame-info"))!!)
         for (t in listOf("99", "3001", "-1", "x")) assertNull(FrameProbe.duration(listOf("frame-watch", t)))
