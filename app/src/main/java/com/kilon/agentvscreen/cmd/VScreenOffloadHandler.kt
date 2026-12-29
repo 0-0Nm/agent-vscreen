@@ -375,13 +375,23 @@ class VScreenOffloadHandler(internal val context: Context) : NativeOffloadHandle
             val displayMeta = JSONObject().put("display_id", d.displayId).put("generation", d.generation)
                 .put("source", "native_accessibility")
                 .put("non_atomic_tree_warning", "目标包、display 与无障碍树分别读取，返回不是原子快照；目标包可能在读取期间变化")
+            if (d.displayId <= 0) return@agentAction displayMeta.put("available", false).put("reason", "invalid_virtual_display")
+            val start = System.nanoTime()
             val target = com.kilon.agentvscreen.core.VScreenShell.topPackage(d.displayId)
+            val located = System.nanoTime()
             if (target == null) return@agentAction displayMeta.put("available", false).put("reason", "target_package_unavailable")
             val roots = BackgroundOperation.nodeRoots(d.displayId)
             if (roots.isEmpty()) return@agentAction displayMeta.put("available", false).put("reason", "accessibility_unavailable").put("targetPackage", target)
             val scoped = roots.map(ScopedDump::fromAndroid).filter { it.packageName == target }
             if (scoped.isEmpty()) return@agentAction displayMeta.put("available", false).put("reason", "target_tree_unavailable").put("targetPackage", target)
+            val rooted = System.nanoTime()
             ScopedDump.dump(scoped, target, maxNodes, maxDepth).also { out ->
+                val walked = System.nanoTime()
+                if (com.kilon.agentvscreen.core.VScreenShell.topPackage(d.displayId) != target)
+                    return@agentAction displayMeta.put("available", false).put("reason", "target_changed")
+                out.put("timingUs", JSONObject().put("target", (located - start) / 1000L)
+                    .put("roots", (rooted - located) / 1000L).put("walkAndBudget", (walked - rooted) / 1000L)
+                    .put("recheck", (System.nanoTime() - walked) / 1000L))
                 displayMeta.keys().forEach { key -> out.put(key, displayMeta.get(key)) }
             }
         })

@@ -44,8 +44,26 @@ internal object ScopedDump {
             get() = (0 until n.childCount).mapNotNull { runCatching { n.getChild(it) }.getOrNull()?.let(ScopedDump::fromAndroid) }
     }
 
-    private fun safeText(value: CharSequence?): String? = value?.toString()?.takeIf { it.isNotEmpty() }?.let {
-        if (it.length <= MAX_FIELD_CHARS) it else it.take(MAX_FIELD_CHARS - 1) + "…"
+    fun capabilities(): JSONObject = JSONObject()
+        .put("schema", 1).put("runtimeChecked", false)
+        .put("native", JSONObject().put("command", "dump").put("source", "target_accessibility")
+            .put("maxNodes", DEFAULT_MAX_NODES).put("maxDepth", DEFAULT_MAX_DEPTH)
+            .put("fieldUtf16", MAX_FIELD_CHARS).put("treeJsonUtf16", MAX_JSON_CHARS)
+            .put("fieldFlags", "textTruncated/contentDescriptionTruncated").put("nodeExport", false))
+        .put("dom", "render tree/inspect: ATVSX preview only, not third-party WebViews")
+        .put("actions", "act: steps separated by ; with until conditions")
+        .put("queue", "queue status")
+
+    private fun putPreview(item: JSONObject, key: String, value: CharSequence?) {
+        val s = value?.toString()?.takeIf { it.isNotEmpty() } ?: return
+        if (s.length <= MAX_FIELD_CHARS) {
+            item.put(key, s)
+            return
+        }
+        var end = MAX_FIELD_CHARS - 1
+        if (Character.isSurrogatePair(s[end - 1], s[end])) end--
+        item.put(key, s.substring(0, end) + "…")
+            .put(key + "Truncated", true).put(key + "LengthUtf16", s.length)
     }
 
     fun dump(roots: List<ScopedDumpNode>, targetPackage: String, maxNodes: Int, maxDepth: Int, maxChars: Int = MAX_JSON_CHARS): JSONObject {
@@ -58,15 +76,16 @@ internal object ScopedDump {
             if (truncated || n.packageName != targetPackage) return
             if (nodes.length() >= maxNodes || depth > maxDepth) { truncated = true; return }
             val id = nodes.length()
+            val rect = n.bounds
             val item = JSONObject()
                 .put("id", id).put("parentId", parentId ?: JSONObject.NULL).put("depth", depth)
                 .put("resourceId", n.resourceId ?: JSONObject.NULL).put("class", n.className ?: JSONObject.NULL)
-                .put("bounds", JSONObject().put("left", n.bounds.left).put("top", n.bounds.top).put("right", n.bounds.right).put("bottom", n.bounds.bottom))
+                .put("bounds", JSONObject().put("left", rect.left).put("top", rect.top).put("right", rect.right).put("bottom", rect.bottom))
                 .put("clickable", n.clickable).put("enabled", n.enabled).put("editable", n.editable).put("visible", n.visible)
             if (n.password) item.put("password", true).put("text", JSONObject.NULL).put("contentDescription", JSONObject.NULL)
             else {
-                safeText(n.text)?.let { item.put("text", it) }
-                safeText(n.contentDescription)?.let { item.put("contentDescription", it) }
+                putPreview(item, "text", n.text)
+                putPreview(item, "contentDescription", n.contentDescription)
             }
             // Check the actual pretty-printed envelope before enqueueing: nodeCount must equal nodes.length().
             nodes.put(item)

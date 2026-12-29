@@ -346,6 +346,8 @@ class ApiServer(private val ctx: Context) {
             val reply=queueReply(session, argv.drop(1))
             return NativeOffloadResult(if(reply.optBoolean("ok")) 0 else 1,reply.toString())
         }
+        if (argv == listOf("capabilities")) return NativeOffloadResult(0,
+            JSONObject().put("ok", true).put("data", com.kilon.agentvscreen.cmd.ScopedDump.capabilities()).toString() + "\n")
         if (argv.firstOrNull()=="status") return handler.handle(NativeOffloadRequest(listOf("vscreen")+argv,session))
         val fresh = AgentLedger.call()
         // 1.1.6: two words that need no screen. `guide` = the short usage; `remembered <where>` = the agent reports
@@ -367,7 +369,7 @@ class ApiServer(private val ctx: Context) {
             val waiting=if (argv.firstOrNull() in setOf("act","launch","claim") && op.state.value.ownerSessionId==session && !raw.output.trimStart().startsWith("{")) op.queueCount() else 0
             val res=if(waiting>0) raw.copy(output=raw.output+"\n【协作】$waiting 个会话等候，queue status 查看；queue eta 60 回复，完成后 done。") else raw
             // First call after a long silence (likely a new conversation): one line pointing at the short usage.
-            if (!fresh || argv.first() == "help") return res
+            if (!fresh || argv.first() in setOf("help", "dump")) return res
             return res.copy(output = res.output.trimEnd() + "\n\n（ATVSX：用法速查 `vscreen guide`；完整说明 `vscreen help all`。）\n")
         }
         finally { Turns.end(session) }

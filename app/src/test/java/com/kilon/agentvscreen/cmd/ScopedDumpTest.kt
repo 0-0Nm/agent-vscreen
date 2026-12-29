@@ -59,6 +59,31 @@ class ScopedDumpTest {
         assertTrue(json.getBoolean("truncated"))
     }
 
+    @Test fun previewBoundaryIsExplicit() {
+        for (len in 2047..2049) {
+            val s = "x".repeat(len - 1) + "…"
+            val n = ScopedDump.dump(listOf(N("p", s, s)), "p", 1, 0).getJSONArray("nodes").getJSONObject(0)
+            for (key in listOf("text", "contentDescription")) {
+                assertEquals(len > 2048, n.optBoolean(key + "Truncated"))
+                if (len <= 2048) assertEquals(s, n.getString(key))
+                else assertEquals(len, n.getInt(key + "LengthUtf16"))
+            }
+        }
+    }
+
+    @Test fun previewDoesNotSplitSurrogateOrExposePasswordLengths() {
+        val s = "中".repeat(2046) + "🚀x"
+        val a = ScopedDump.dump(listOf(N("p", s), N("p", s, s, password = true)), "p", 2, 0).getJSONArray("nodes")
+        assertEquals("中".repeat(2046) + "…", a.getJSONObject(0).getString("text"))
+        assertFalse(a.getJSONObject(1).toString().contains("LengthUtf16"))
+    }
+
+    @Test fun staticCapabilitiesAreNotRuntimeConsent() {
+        val c = ScopedDump.capabilities()
+        assertFalse(c.getBoolean("runtimeChecked"))
+        assertEquals(2048, c.getJSONObject("native").getInt("fieldUtf16"))
+    }
+
     @Test fun emptyTreeIsRepresentable() {
         val json = JSONObject().put("available", false).put("reason", "accessibility_unavailable")
         assertFalse(json.getBoolean("available"))

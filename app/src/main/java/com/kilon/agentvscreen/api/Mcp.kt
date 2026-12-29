@@ -17,7 +17,7 @@ internal object Mcp {
     private val TOOL = JSONObject()
         .put("name", "vscreen")
         .put("description", "在看不见的副屏里操作手机上的应用（不占用户主屏）。参数 command 就是一条 vscreen 命令行，例如 " +
-            "`launch 设置`、`act \"tap 搜索; type 耳机; key enter until text:综合\"`、`act`（看一眼）、`status`、`help act`。" +
+            "`launch 设置`、`act \"tap 搜索; type 耳机; key enter until text:综合\"`、`act`（看一眼）、`status`、`help act`。`capabilities` 查静态能力，不占屏。dump 长字段看 textTruncated，整树看 truncated；不是第三方 DOM。" +
             "返回四段文字（做了什么 / 这段时间 / 现在 / 注意）和截图；画面的意思由你看图判断。\n\n" + VScreenOffloadHandler.QUICK_HELP + "\n" + RenderStudio.HELP)
         .put("inputSchema", JSONObject().put("type", "object")
             .put("properties", JSONObject()
