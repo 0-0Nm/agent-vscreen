@@ -54,7 +54,8 @@ internal object ScopedDump {
                 .put("offsetUnit", "UTF-16").put("maxPage", 8192).put("maxObservedUtf16", 4194304))
         .put("frames", "frame-info | frame-watch ms | MCP frame-peak ms [cell:0..15] (100..3000); cached observations only")
         .put("dom", "render tree/inspect: ATVSX preview only, not third-party WebViews")
-        .put("preflight", "screen-preflight --require-shell --no-fallback; help preflight")
+        .put("connectionCommands", "connection-status | connect | reconnect; named session; help connect")
+        .put("preflight", "screen-preflight --check-only | screen-preflight --require-shell --no-fallback; help preflight")
         .put("actions", "act: steps separated by ; with until conditions")
         .put("queue", "queue status")
 

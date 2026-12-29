@@ -2,6 +2,27 @@ package com.kilon.agentvscreen.core
 import org.junit.Assert.*
 import org.junit.Test
 class DisplayGuardTest {
+    @Test fun checkOnlyCannotMixWithCreationFlags() {
+        assertTrue(DisplayGuard.valid(listOf("--check-only")))
+        for (flag in listOf("--check-only", "--portrait", "--require-shell", "--no-fallback", "app.name"))
+            assertFalse(DisplayGuard.valid(listOf("--check-only", flag)))
+    }
+    @Test fun disconnectedIsNotInvisibleOrReady() {
+        assertEquals("CONNECT_WITH_CONSENT", DisplayGuard.next(true,false,true,"DISCONNECTED",false,false))
+        assertEquals("LOCAL_RECONNECT_REQUIRED", DisplayGuard.next(true,false,true,"DISCONNECTED",false,true))
+        assertEquals("WAIT", DisplayGuard.next(true,false,true,"CONNECTING",false,false))
+        assertEquals("PREFLIGHT_WITH_CONSENT", DisplayGuard.next(true,false,true,"READY",false,false))
+    }
+    @Test fun cannotSuggestConnectingOverUserOrScreen() {
+        assertEquals("USER_CONTROL", DisplayGuard.next(true,true,true,"READY",false,false))
+        assertEquals("CHECK_EXISTING_ONLY", DisplayGuard.next(true,false,true,"READY",true,false))
+        assertEquals("CHECK_SHIZUKU", DisplayGuard.next(true,false,false,"READY",false,false))
+        assertEquals("SERVICE_DISABLED", DisplayGuard.next(false,false,true,"READY",false,false))
+    }
+    @Test fun verifyShellIdentity() {
+        assertTrue(DisplayGuard.privilegedUid("2000\n"));assertTrue(DisplayGuard.privilegedUid("0"))
+        for (s in listOf("", "10000", "2000 extra", "uid=2000")) assertFalse(DisplayGuard.privilegedUid(s))
+    }
     @Test fun neverAcceptMainDisplay() {
         for (i in listOf(-1,0)) assertFalse(DisplayGuard.eligible(i,true,true,true,true,true,true))
     }

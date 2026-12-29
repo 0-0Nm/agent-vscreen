@@ -141,7 +141,14 @@ class VScreenOffloadHandler(internal val context: Context) : NativeOffloadHandle
         放大看一块区域（图边上标着副屏坐标）
   collect [--pages 页数] [--until 文字]
         从当前位置往下一页页滚，收集每一行文字（去重）
+  connection-status
+        仅查询缓存，命名会话。不会启动应用。
+  connect
+        仅在获准后检测特权通道，必须空闲无副屏；reconnect 同义。不会创建副屏或修复权限。
+  screen-preflight [--check-only]
+        --check-only 只复核本会话已经预检的副屏。建空屏需另行确认；详见 help preflight。
   fix [code] [--open]
+        只需检测连接时优先使用独立 connect，而非 fix auto。
         修复 status 里列出的问题（会改系统设置或在主屏打开设置页：先征得用户同意）
 
 用户接管或重启之后：下一次 launch 或 act 返回的【现在】就算重新看过画面，不需要别的命令（没有 resume）。

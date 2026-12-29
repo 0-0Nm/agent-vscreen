@@ -92,15 +92,18 @@ internal object VScreenRemoteDisplay {
     }
 
     /** Run one call on the service; null when the service is not available. */
-    private fun <T> call(code: Int, write: (Parcel) -> Unit, read: (Parcel) -> T): Result<T> = runCatching {
-        val b = service().getOrThrow()
+    private fun <T> call(code: Int, write: (Parcel) -> Unit, read: (Parcel) -> T): Result<T> =
+        runCatching { transact(service().getOrThrow(), code, write, read) }
+
+    private fun <T> transact(b: IBinder, code: Int, write: (Parcel) -> Unit, read: (Parcel) -> T): T {
+
         val data = Parcel.obtain(); val reply = Parcel.obtain()
         try {
             data.writeInterfaceToken(VScreenDisplayService.DESCRIPTOR)
             write(data)
             if (!b.transact(code, data, reply, 0)) error("TRANSPORT_UNHANDLED: binder transact returned false; service did not handle the requested transaction")
             if (reply.readInt() != 0) error(reply.readString() ?: "unknown error")
-            read(reply)
+            return read(reply)
         } finally { data.recycle(); reply.recycle() }
     }
 
@@ -148,13 +151,17 @@ internal object VScreenRemoteDisplay {
 
     /** [listTasks] only when the service is already connected (never binds or waits); null otherwise. */
     fun listTasksIfConnected(displayId: Int): List<DisplayTask>? {
-        if (binder?.isBinderAlive != true) return null
-        return listTasks(displayId).getOrNull()
+        val b = liveBinder() ?: return null
+        return runCatching { transact(b, VScreenDisplayService.LIST_TASKS, { it.writeInt(displayId) }, ::decodeTasks) }
+            .getOrNull()?.takeIf { liveBinder() === b }
     }
 
-    fun listTasks(displayId: Int): Result<List<DisplayTask>> = call(VScreenDisplayService.LIST_TASKS, { it.writeInt(displayId) }) { r ->
+    fun liveBinder(): IBinder? = binder?.takeIf { it.isBinderAlive }
+    fun listTasks(displayId: Int): Result<List<DisplayTask>> = call(VScreenDisplayService.LIST_TASKS, { it.writeInt(displayId) }, ::decodeTasks)
+    private fun decodeTasks(r: Parcel): List<DisplayTask> {
         val n = r.readInt()
-        (0 until n).map { DisplayTask(r.readInt(), r.readString(), r.readInt() != 0, r.readInt(), r.readString()) }
+        require(n in 0..10000)
+        return (0 until n).map { DisplayTask(r.readInt(), r.readString(), r.readInt() != 0, r.readInt(), r.readString()) }
     }
 
     /** (displayId, taskId) that has the system's input focus. */
@@ -169,9 +176,16 @@ internal object VScreenRemoteDisplay {
     data class Existing(val displayId: Int, val width: Int, val height: Int, val dpi: Int, val flags: Int)
 
     /** Displays the service still holds (e.g. left by a previous Minis process). */
-    fun list(): Result<List<Existing>> = call(VScreenDisplayService.LIST, {}) { r ->
+    fun listIfConnected(b: IBinder): List<Existing>? {
+        if (liveBinder() !== b) return null
+        return runCatching { transact(b, VScreenDisplayService.LIST, {}, ::decodeList) }
+            .getOrNull()?.takeIf { liveBinder() === b }
+    }
+    fun list(): Result<List<Existing>> = call(VScreenDisplayService.LIST, {}, ::decodeList)
+    private fun decodeList(r: Parcel): List<Existing> {
         val n = r.readInt()
-        (0 until n).map { Existing(r.readInt(), r.readInt(), r.readInt(), r.readInt(), r.readInt()) }
+        require(n in 0..1024)
+        return (0 until n).map { Existing(r.readInt(), r.readInt(), r.readInt(), r.readInt(), r.readInt()) }
     }
 
     fun setSurface(displayId: Int, surface: Surface): Result<Unit> =

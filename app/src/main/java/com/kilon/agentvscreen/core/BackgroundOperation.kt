@@ -946,7 +946,60 @@ object BackgroundOperation {
         return d
     }
 
-    private data class Checked(val sid: String, val screen: VScreenDisplay, val rotation: Int)
+    private data class Checked(val sid: String, val screen: VScreenDisplay, val rotation: Int, val remote: android.os.IBinder)
+    internal fun connectionInfo(sid: String): org.json.JSONObject {
+        val s = _state.value
+        val privileged = ShizukuManager.isReady()
+        return org.json.JSONObject().put("connection",s.connection.name).put("enabled",s.enabled)
+            .put("privilege",ShizukuManager.snapshot.value.state.name).put("service_connected",VScreenRemoteDisplay.isConnected())
+            .put("needs_explicit_reconnect",s.needsExplicitReconnect).put("has_display",s.displayId != null)
+            .put("owned_by_this_session",s.displayId != null && s.ownerSessionId == sid)
+            .put("accessibility_connected",VScreenAccessibilityService.getInstance()!=null)
+            .put("runtime_verified",false).put("snapshot_only",true)
+            .put("next",DisplayGuard.next(s.enabled,s.userStopped || s.takeoverSessionId != null,privileged,s.connection.name,s.displayId != null,s.needsExplicitReconnect))
+    }
+    private val probing = java.util.concurrent.Semaphore(1)
+    internal fun connectOnly(sid: String): org.json.JSONObject {
+        if (!probing.tryAcquire()) throw ActionError("CONNECT_BUSY", "连接检查中")
+        try {
+            fun idle(): State = synchronized(lock) {
+                val s = _state.value
+                if (!s.enabled || s.needsExplicitReconnect || s.userStopped || s.takeoverSessionId != null)
+                    throw ActionError("LOCAL_CONFIRMATION_REQUIRED", "请由用户核对连接状态")
+                if (s.connection == Connection.CONNECTING || s.displayId != null || display != null || s.operating ||
+                    holds > 0 || relay.count() > 0 || relay.reserved() != null || tasks.isNotEmpty() || turns.isNotEmpty())
+                    throw ActionError("CONNECT_BUSY", "只在空闲且无副屏时检查")
+                if (!ShizukuManager.isReady()) throw ActionError("PRIVILEGE_NOT_READY", "未取得可用特权通道")
+                s
+            }
+            val before = idle()
+            val pass = runCatching {
+                val result = VScreenShell.run(arrayOf("id", "-u"), 5000L)
+                result.exitCode == 0 && DisplayGuard.privilegedUid(result.stdout)
+            }.getOrDefault(false)
+            synchronized(lock) {
+                val after = idle()
+                if (before !== after || !_state.compareAndSet(after, after.copy(
+                        privilege = Privilege.READY, connection = if (pass) Connection.READY else Connection.ERROR,
+                        connectionError = if (pass) null else "SHELL_PROBE_FAILED")))
+                    throw ActionError("STATE_CHANGED", "状态变化，请重新查询")
+            }
+            if (!pass) throw ActionError("SHELL_PROBE_FAILED", "特权通道检查未通过")
+            return connectionInfo(sid).put("shell_probe_pass",true).put("created",false).put("app_launched",false)
+        } finally { probing.release() }
+    }
+    internal fun checkOnly(sid: String): org.json.JSONObject {
+        val s = _state.value
+        if (s.displayId == null) throw ActionError("NO_DISPLAY", "没有副屏，未创建")
+        if (s.ownerSessionId != sid || s.userStopped || s.takeoverSessionId != null || s.operating)
+            throw ActionError("PREFLIGHT_BUSY", "没有可复核的本会话副屏")
+        val d = checkedScreen(sid)
+        val empty = VScreenRemoteDisplay.listTasksIfConnected(d.displayId)?.isEmpty()
+            ?: throw ActionError("TASKS_UNAVAILABLE", "无法核对任务")
+        if (checkedScreen(sid) !== d) throw ActionError("STALE_SCREEN", "预检实例变化")
+        return DisplayGuard.report(d).put("check_only",true).put("created",false).put("empty",empty)
+            .put("instance_match",true).put("service_connected",true).put("service_tasks_api",true)
+    }
     @Volatile private var checked: Checked? = null
 
     /** A preflight never adopts, evicts, launches, repairs settings or switches an existing screen. */
@@ -991,12 +1044,13 @@ object BackgroundOperation {
                 created
             }
             if (landscape != null && nativeLandscape(d) != landscape) throw ActionError("ORIENTATION_MISMATCH", "预检不会重建已有副屏")
-            DisplayGuard.verifyRemote(d)
+            val remote = DisplayGuard.verifyRemote(d)
             val list = VScreenRemoteDisplay.listTasksIfConnected(d.displayId) ?: throw ActionError("TASKS_UNAVAILABLE", "无法核对任务列表")
             checkAvailable()
             if (acquireExistingOwned(sid) !== d) throw ActionError("STALE_SCREEN", "实例变化")
             if (list.isNotEmpty()) throw ActionError("DISPLAY_NOT_EMPTY", "现有副屏有任务，未授权启动")
-            checked = Checked(sid,d,d.rotation)
+            if (VScreenRemoteDisplay.liveBinder() !== remote) throw ActionError("SERVICE_CHANGED", "服务已更换")
+            checked = Checked(sid,d,d.rotation,remote)
             DisplayGuard.report(d).put("created",old == null).put("empty",list.isEmpty())
         }
     }
@@ -1004,7 +1058,7 @@ object BackgroundOperation {
         val pin = checked ?: throw ActionError("PREFLIGHT_REQUIRED", "先执行 screen-preflight，不会自动创建受限副屏")
         val d = pin.screen
         if (pin.sid != sid) throw ActionError("PREFLIGHT_REQUIRED", "需要当前会话独立预检")
-        DisplayGuard.verifyRemote(d)
+        if (DisplayGuard.verifyRemote(d) !== pin.remote) throw ActionError("SERVICE_CHANGED", "重新核对副屏服务")
         val s = _state.value
         if (checked !== pin || pin.rotation != d.rotation || s.userStopped || s.takeoverSessionId != null ||
             s.generation != d.generation || s.displayId != d.displayId || acquireExistingOwned(sid) !== d)

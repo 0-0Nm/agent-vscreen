@@ -5,17 +5,31 @@ import org.json.JSONObject
 /** Requested service flags are not proof of OEM focus or screen-off behaviour. */
 internal object DisplayGuard {
     private val options = setOf("--require-shell", "--no-fallback", "--landscape", "--portrait")
-    fun valid(args: List<String>) = args.distinct().size == args.size && args.all { it in options } &&
+    fun privilegedUid(output: String) = output.trim() in setOf("0", "2000")
+    fun next(enabled: Boolean, stopped: Boolean, privileged: Boolean, connection: String, hasDisplay: Boolean, explicit: Boolean): String = when {
+        stopped -> "USER_CONTROL"
+        !enabled -> "SERVICE_DISABLED"
+        hasDisplay -> "CHECK_EXISTING_ONLY"
+        !privileged -> "CHECK_SHIZUKU"
+        connection == "CONNECTING" -> "WAIT"
+        explicit -> "LOCAL_RECONNECT_REQUIRED"
+        connection == "DISCONNECTED" -> "CONNECT_WITH_CONSENT"
+        connection == "READY" -> "PREFLIGHT_WITH_CONSENT"
+        else -> "CHECK_CONNECTION"
+    }
+    fun valid(args: List<String>) = args == listOf("--check-only") || args.distinct().size == args.size && args.all { it in options } &&
         !("--landscape" in args && "--portrait" in args)
     fun eligible(id: Int, shell: Boolean, trusted: Boolean, focus: Boolean, keeps: Boolean, power: Boolean, locked: Boolean) =
         id > 0 && shell && trusted && focus && keeps && power && locked
     fun capable(d: VScreenDisplay) = eligible(d.displayId, d.shellOwned, d.trusted, d.ownFocus,
         VScreenDisplayService.keepsMainFocus(d.flags), VScreenAwake.canWakeAlone(d), (d.flags and (1 shl 12)) != 0)
-    fun verifyRemote(d: VScreenDisplay) {
+    fun verifyRemote(d: VScreenDisplay): android.os.IBinder {
         if (!capable(d) || d.released || d.parked) throw BackgroundOperation.ActionError("ISOLATION_REQUIRED", "副屏隔离条件不足，未启动应用")
-        val remote = if (VScreenRemoteDisplay.isConnected()) VScreenRemoteDisplay.list().getOrNull() else null
-        if (remote?.singleOrNull { it.displayId == d.displayId }?.flags != d.flags)
+        val b = VScreenRemoteDisplay.liveBinder() ?: throw BackgroundOperation.ActionError("SERVICE_UNBOUND", "副屏服务未连接")
+        val entry = VScreenRemoteDisplay.listIfConnected(b)?.singleOrNull { it.displayId == d.displayId }
+        if (entry == null || entry.flags != d.flags || entry.width != d.physWidth || entry.height != d.physHeight || entry.dpi != d.dpi)
             throw BackgroundOperation.ActionError("REMOTE_MISMATCH", "无法核对远端副屏实例")
+        return b
     }
     fun report(d: VScreenDisplay) = JSONObject().put("display_id",d.displayId).put("generation",d.generation)
         .put("shell_owned",d.shellOwned).put("trusted",d.trusted).put("display_has_own_focus",d.ownFocus)

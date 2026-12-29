@@ -399,15 +399,23 @@ class ApiServer(private val ctx: Context) {
         if (argv == listOf("capabilities")) return NativeOffloadResult(0,
             JSONObject().put("ok", true).put("data", com.kilon.agentvscreen.cmd.ScopedDump.capabilities()).toString() + "\n")
         if (argv.firstOrNull()=="status") return handler.handle(NativeOffloadRequest(listOf("vscreen")+argv,session))
-        if (argv.firstOrNull() == "screen-preflight") {
-            fun denied(code:String, stage:String? = null) = NativeOffloadResult(1, JSONObject().put("ok",false).put("code",code).put("stage",stage ?: code)
+        if (argv.firstOrNull() in setOf("connection-status", "connect", "reconnect", "screen-preflight")) {
+            fun denied(code:String, stage:String? = null) = NativeOffloadResult(1, JSONObject().put("ok",false).put("code",code).put("stage",stage ?: code).put("next",if (code == "NOT_CONNECTED") "connection-status" else "help preflight")
                 .put("app_launched",false).put("fallback_allowed",false).put("runtime_verified",false).toString())
             if (session == "default" || session.isBlank()) return denied("NAMED_SESSION_REQUIRED")
+            if (argv.first() != "screen-preflight") {
+                if (argv.size != 1) return denied("INVALID_ARGS")
+                return try {
+                    val info = if (argv.first() == "connection-status") BridgeOp.connectionInfo(session) else BridgeOp.connectOnly(session)
+                    NativeOffloadResult(0, JSONObject().put("ok",true).put("data",info).toString())
+                } catch (e: BridgeOp.ActionError) { denied(e.code) }
+                catch (_: Exception) { denied("CONNECT_CHECK_FAILED") }
+            }
             val opts = argv.drop(1)
             if (!com.kilon.agentvscreen.core.DisplayGuard.valid(opts)) return denied("INVALID_ARGS")
             val orientation = when { "--portrait" in opts -> false; "--landscape" in opts -> true; else -> null }
             return try {
-                val report = BridgeOp.preflight(session, orientation)
+                val report = if (opts == listOf("--check-only")) BridgeOp.checkOnly(session) else BridgeOp.preflight(session, orientation)
                 NativeOffloadResult(0, JSONObject().put("ok",true).put("data",report).toString())
             } catch (e: BridgeOp.ActionError) { denied(e.code, if (e.code in setOf("SERVICE_LIST_FAILED", "STRICT_CREATE_FAILED")) e.message else null) }
             catch (_: Exception) { denied("PREFLIGHT_FAILED") }

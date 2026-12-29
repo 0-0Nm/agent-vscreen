@@ -157,7 +157,7 @@ internal fun VScreenOffloadHandler.status(sid: String?, args: OffloadArgs): Nati
                 "副屏仍保留着 ${act.substringBefore('/')} 的页面：act 看一眼就能接着做，不必重新 launch"
             else "副屏还在但上面没有应用：用 launch 打开")
     } else if (s.displayId == null) {
-        data.put("resume_hint", "没有副屏；先用独立命名会话 screen-preflight。READY 不是预检通过。")
+        data.put("resume_hint", if (s.connection.name != "READY") "先查 connection-status；获准后使用 connect 检查特权通道，不建屏。" else "没有副屏；获准后由原命名会话 screen-preflight。READY 不是预检通过。")
     } else if (s.ownerSessionId != sid) {
         data.put("resume_hint", when (data.optString("handover_state")) {
             "manual" -> "手动副屏仍在使用，请用户先点保留页面并交给 AI"
@@ -214,6 +214,9 @@ internal fun VScreenOffloadHandler.degraded(d: VScreenDisplay?): Pair<JSONArray,
     if (s.privilege.name != "READY") {
         deg.put("no_privilege")
         sug.put("Shizuku 不可用（${s.privilege.name}）：后台操作无法建屏和注入输入。fix no_privilege 会告诉用户怎么启动/授权。")
+    } else if (s.enabled && s.connection.name == "DISCONNECTED" && !s.needsExplicitReconnect) {
+        deg.put("connection_not_started")
+        sug.put("后台操作连接尚未建立。先 connection-status；经用户同意执行 connect，不要用 fix auto。")
     } else if (s.enabled && (s.connection.name == "ERROR" || s.needsExplicitReconnect)) {
         deg.put("not_connected")
         sug.put("后台连接已断开（${s.connectionError ?: "需要重新连接"}）：fix not_connected 会重新连接。")
