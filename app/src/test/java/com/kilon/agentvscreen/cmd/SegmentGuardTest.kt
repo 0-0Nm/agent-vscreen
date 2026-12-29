@@ -1,0 +1,21 @@
+package com.kilon.agentvscreen.cmd
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class SegmentGuardTest {
+    @Test fun ownershipAndGenerationAreBothRequired() {
+        assertNull(SegmentGuard.block(false, false, true, true))
+        assertEquals("USER_STOPPED", SegmentGuard.block(true, true, false, false))
+        assertEquals("USER_TAKEOVER", SegmentGuard.block(false, true, false, false))
+        assertEquals("SESSION_CHANGED", SegmentGuard.block(false, false, false, true))
+        assertEquals("STALE_SCREEN", SegmentGuard.block(false, false, true, false))
+    }
+    @Test fun pollBudgetPaysForProbeWorkAndDoesNotSpin() {
+        assertEquals(100L, SegmentGuard.delay(300, 0))
+        assertEquals(25L, SegmentGuard.delay(300, 75))
+        assertEquals(16L, SegmentGuard.delay(300, 900))
+        assertEquals(8L, SegmentGuard.delay(8, 0))
+        assertEquals(0L, SegmentGuard.delay(-1, 40))
+    }
+}

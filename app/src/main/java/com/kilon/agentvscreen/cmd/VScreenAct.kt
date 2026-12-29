@@ -140,9 +140,13 @@ internal class WaitOut(val met: String?, val stopped: String?, val ms: Long)
 /** Wait on [probe] (null = just time) up to [maxMs], checking [stop] too, every 0.1 s. */
 internal fun waitOn(d: VScreenDisplay, probe: Probe?, maxMs: Long, stop: Probe?): WaitOut {
     val t0 = SystemClock.elapsedRealtime()
+    var previousPoll = t0
     while (true) {
         d.requestFreshFrame()
-        Thread.sleep(100)
+        val now = SystemClock.elapsedRealtime()
+        val delay = SegmentGuard.delay(maxMs - (now - t0), now - previousPoll)
+        if (delay > 0L) Thread.sleep(delay)
+        previousPoll = SystemClock.elapsedRealtime()
         val el = SystemClock.elapsedRealtime() - t0
         if (BackgroundOperation.state.value.takeoverSessionId != null) throw ActionError("USER_TAKEOVER", "用户接管了副屏，这段停在这里")
         if (BackgroundOperation.state.value.userStopped) throw ActionError("USER_STOPPED", BackgroundOperation.userStoppedMessage())
@@ -209,6 +213,7 @@ internal fun VScreenOffloadHandler.runSegment(sid: String, d: VScreenDisplay, st
     fun runOne(step: Step, label: String, depth: Int, quick: Boolean) {
         if (stoppedBy != null) return
         if (missed != null) { skipped++; return }
+        ensureSegment(sid, d)
         if (step.kind == "use") {
             val name = step.text!!
             val seg = app?.let { VScreenMap.segment(it, name) } ?: throw StepRefused("NOT_FOUND", "没有叫“$name”的段（${app ?: "当前应用"}）：note 能看到保存过的段")
@@ -435,37 +440,48 @@ internal fun connectionLost(d: VScreenDisplay): String? {
 /** What one action did ([text]), and [miss] when its own effect could not be confirmed (it ends the segment). */
 internal class Done(val text: String, val miss: String? = null)
 
+private fun ensureSegment(sid: String, d: VScreenDisplay) {
+    val s = BackgroundOperation.state.value
+    val code = SegmentGuard.block(s.userStopped, s.takeoverSessionId != null, s.ownerSessionId == sid,
+        d.displayId > 0 && s.displayId == d.displayId && s.generation == d.generation && !d.released && !d.parked)
+    if (code != null) throw ActionError(code, "控制权或副屏状态已改变，停止本段操作")
+}
+
 private fun VScreenOffloadHandler.doAction(sid: String, d: VScreenDisplay, step: Step, confirmed: Boolean, tappedAt: Pair<Int, Int>? = null): Done {
     appRule(d, step)
     actPoint.set(null)
     var miss: String? = null
     val pts = ArrayList<IntArray>()
-    val fact = BackgroundOperation.agentAction(sid, null, isRead = false, describe = step.raw.take(40)) { dd ->
+    val fact = BackgroundOperation.agentAction(sid, d.generation, isRead = false, describe = "act: ${step.kind}") { dd ->
         fun okOr(o: VScreenShell.Outcome) { if (!o.ok) throw ActionError(o.code, o.message) }
         when (step.kind) {
             "tap" -> {
                 val (x, y, label) = target(sid, dd, step.target!!)
                 payGuard(label, confirmed)
                 focusBeforeTap.set(BackgroundOperation.focusedFieldKey(dd.displayId))
+                ensureSegment(sid, dd)
                 okOr(VScreenShell.tap(dd.displayId, x, y)); pts += intArrayOf(x, y); actPoint.set(x to y)
                 "点了 ($x,$y)" + (label?.let { "，那里是“${it.take(30)}”" } ?: "")
             }
             "press" -> {
                 val (x, y, label) = target(sid, dd, step.target!!)
                 payGuard(label, confirmed)
+                ensureSegment(sid, dd)
                 okOr(VScreenShell.longPress(dd.displayId, x, y, (step.ms ?: 800L).toInt())); pts += intArrayOf(x, y); actPoint.set(x to y)
                 "按住 ($x,$y) ${step.ms}ms" + (label?.let { "，那里是“${it.take(30)}”" } ?: "")
             }
             "swipe" -> {
                 val (a, b) = step.points
                 bounds(dd, step.points)
+                ensureSegment(sid, dd)
                 okOr(VScreenShell.swipe(dd.displayId, a.first, a.second, b.first, b.second, (step.ms ?: 300L).toInt()))
                 pts += intArrayOf(a.first, a.second); pts += intArrayOf(b.first, b.second)
                 "从 (${a.first},${a.second}) 滑到 (${b.first},${b.second})，${step.ms}ms"
             }
             "drag" -> {
                 bounds(dd, step.points)
-                val how = drag(dd, step.points, (step.ms ?: 600L).toInt())
+                ensureSegment(sid, dd)
+                val how = drag(sid, dd, step.points, (step.ms ?: 600L).toInt())
                 step.points.forEach { pts += intArrayOf(it.first, it.second) }
                 "按住拖过 ${step.points.joinToString(" → ") { "(${it.first},${it.second})" }}，${step.ms}ms（$how）"
             }
@@ -481,11 +497,13 @@ private fun VScreenOffloadHandler.doAction(sid: String, d: VScreenDisplay, step:
                     "right" -> listOf((c.first + span).coerceAtMost(dd.width - 2), c.second, (c.first - span).coerceAtLeast(1), c.second)
                     else -> listOf((c.first - span).coerceAtLeast(1), c.second, (c.first + span).coerceAtMost(dd.width - 2), c.second)
                 }
+                ensureSegment(sid, dd)
                 okOr(VScreenShell.swipe(dd.displayId, x1, y1, x2, y2, 350))
                 pts += intArrayOf(x1, y1); pts += intArrayOf(x2, y2)
                 "手指从 ($x1,$y1) 滑到 ($x2,$y2)"
             }
             "type" -> {
+                ensureSegment(sid, dd)
                 val f = BackgroundOperation.typeFact(dd.displayId, step.text!!, step.append, tappedAt, if (tappedAt != null) focusBeforeTap.get() else null)
                 val where = f.bounds?.let { b -> " [${b.left},${b.top},${b.right},${b.bottom}]" + (f.fieldId?.let { "（$it）" } ?: "") } ?: ""
                 when {
@@ -503,6 +521,7 @@ private fun VScreenOffloadHandler.doAction(sid: String, d: VScreenDisplay, step:
                 }
             }
             "key" -> {
+                ensureSegment(sid, dd)
                 val k = VScreenShell.keyWithMethod(dd.displayId, step.text!!)
                 okOr(k.outcome)
                 "按了 ${step.text}（${k.method}）"
@@ -524,13 +543,14 @@ private fun bounds(d: VScreenDisplay, pts: List<Pair<Int, Int>>) {
  * One finger down at the first point, still 150 ms (games pick a piece up only after a hold), glide through the
  * points over [ms], still 120 ms, lift. Without the display service (app-owned screen), two points use a plain drag.
  */
-private fun drag(d: VScreenDisplay, pts: List<Pair<Int, Int>>, ms: Int): String {
+private fun drag(sid: String, d: VScreenDisplay, pts: List<Pair<Int, Int>>, ms: Int): String {
     val lens = pts.zipWithNext { a, b -> hypot((b.first - a.first).toDouble(), (b.second - a.second).toDouble()) }
     val total = lens.sum().coerceAtLeast(1.0)
     d.boost(ms.toLong() + 3_000)
     val down = VScreenShell.finger(d.displayId, "down", 0, pts[0].first, pts[0].second).first
     if (!down.ok) {
         if (pts.size != 2) throw ActionError(down.code, "多点拖动需要副屏服务：${down.message}")
+        ensureSegment(sid, d)
         val o = VScreenShell.drag(d.displayId, pts[0].first, pts[0].second, pts[1].first, pts[1].second, ms, 120)
         if (!o.ok) throw ActionError(o.code, o.message)
         return "整段注入"
@@ -540,6 +560,7 @@ private fun drag(d: VScreenDisplay, pts: List<Pair<Int, Int>>, ms: Int): String 
         val t0 = SystemClock.elapsedRealtime()
         while (true) {
             if (BackgroundOperation.state.value.takeoverSessionId != null) throw ActionError("USER_TAKEOVER", "用户接管了副屏，已抬起手指")
+            ensureSegment(sid, d)
             val f = ((SystemClock.elapsedRealtime() - t0).toDouble() / ms).coerceIn(0.0, 1.0)
             var dist = f * total; var i = 0
             while (i < lens.size - 1 && dist > lens[i]) { dist -= lens[i]; i++ }
@@ -549,6 +570,7 @@ private fun drag(d: VScreenDisplay, pts: List<Pair<Int, Int>>, ms: Int): String 
             Thread.sleep(16)
         }
         Thread.sleep(120)
+        ensureSegment(sid, d)
         VScreenShell.finger(d.displayId, "up", 0, pts.last().first, pts.last().second)
         return "手指注入"
     } finally { runCatching { VScreenShell.finger(d.displayId, "cancel", 0, -1, -1) } }
