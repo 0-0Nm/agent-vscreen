@@ -2,6 +2,19 @@ package com.kilon.agentvscreen.api
 import org.junit.Assert.*
 import org.junit.Test
 class RenderPolicyTest {
+    @Test fun compactHelpIsDiscoverable() {
+        assertTrue(TaskGuide.short.length < 600)
+        for (name in listOf("nodes", "frames", "waits", "sessions")) {
+            assertTrue(TaskGuide.topics.contains("help $name"))
+            assertNotNull(TaskGuide.lookup(listOf("help", name)))
+        }
+        for (cmd in com.kilon.agentvscreen.cmd.NodeContent.commands) assertTrue(TaskGuide.lookup(listOf("help", cmd))!!.contains(cmd))
+    }
+    @Test fun guideDoesNotInterceptCommandsOrExistingHelp() {
+        for (cmd in listOf("act", "render", "layout", "design", "all")) assertNull(TaskGuide.lookup(listOf("help", cmd)))
+        assertNull(TaskGuide.lookup(listOf("node-export", "ref")))
+        assertNull(TaskGuide.lookup(listOf("help", "nodes", "extra")))
+    }
     @Test fun boundedCountdown(){
         val b=com.kilon.agentvscreen.ui.CanvasBounds
         assertEquals(10L,b.remaining(15000,5000));assertEquals(1L,b.remaining(15000,14999))

@@ -281,7 +281,7 @@ class ApiServer(private val ctx: Context) {
             "/", "/v1/ping" -> return Resp.json(JSONObject().put("ok", true).put("app", "agent-vscreen")
                 .put("version", BuildConfig.VERSION_NAME).put("code", BuildConfig.VERSION_CODE).put("pid", android.os.Process.myPid())
                 .put("endpoints", JSONArray(listOf("/v1/run", "/v1/shot/<name>", "/v1/events", "/v1/help", "/mcp", "/cli"))))
-            "/v1/help" -> return Resp.text(VScreenOffloadHandler.HELP + "\n")
+            "/v1/help" -> return Resp.text(VScreenOffloadHandler.HELP + "\n" + TaskGuide.topics + "\n")
             "/cli" -> { if (r.q("via") == "install") AgentLedger.installed(); return Resp.text(cliScript()) }
             "/skill" -> return Resp.text(AgentGuide.skill())
             "/memory" -> return Resp.text(AgentGuide.memory() + "\n")
@@ -384,6 +384,8 @@ class ApiServer(private val ctx: Context) {
     }
 
     fun exec(argv: List<String>, session: String): NativeOffloadResult {
+        TaskGuide.lookup(argv)?.let { return NativeOffloadResult(0, it + "\n") }
+        if (argv == listOf("help", "all")) return NativeOffloadResult(0, VScreenOffloadHandler.HELP + "\n" + TaskGuide.topics + "\n")
         if (argv.firstOrNull() in setOf("design-capture", "design-submit", "design-review")) return designCommand(argv, session)
         if (argv == listOf("help", "design")) return NativeOffloadResult(0, DESIGN_HELP + "\n")
         if (argv.firstOrNull()=="queue") {

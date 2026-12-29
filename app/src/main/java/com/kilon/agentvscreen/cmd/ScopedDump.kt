@@ -45,7 +45,7 @@ internal object ScopedDump {
     }
 
     fun capabilities(): JSONObject = JSONObject()
-        .put("schema", 1).put("runtimeChecked", false)
+        .put("help", "help topics").put("schema", 1).put("runtimeChecked", false)
         .put("native", JSONObject().put("command", "dump").put("source", "target_accessibility")
             .put("maxNodes", DEFAULT_MAX_NODES).put("maxDepth", DEFAULT_MAX_DEPTH)
             .put("fieldUtf16", MAX_FIELD_CHARS).put("treeJsonUtf16", MAX_JSON_CHARS)
