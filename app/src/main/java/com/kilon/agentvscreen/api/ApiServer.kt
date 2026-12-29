@@ -389,6 +389,8 @@ class ApiServer(private val ctx: Context) {
             val reply=queueReply(session, argv.drop(1))
             return NativeOffloadResult(if(reply.optBoolean("ok")) 0 else 1,reply.toString())
         }
+        if (argv.firstOrNull() in setOf("frame-info", "frame-watch"))
+            return com.kilon.agentvscreen.cmd.FrameProbe.run(session, argv)
         if (argv.firstOrNull() in com.kilon.agentvscreen.cmd.NodeContent.commands)
             return com.kilon.agentvscreen.cmd.NodeContent.run(ctx, session, argv)
         if (argv == listOf("capabilities")) return NativeOffloadResult(0,
