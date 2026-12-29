@@ -30,7 +30,9 @@ import kotlin.math.roundToInt
 /** Watches [conds] on [d]; the baseline (for change:) is the picture when it was made. */
 internal class Probe(private val h: VScreenOffloadHandler, private val d: VScreenDisplay, val conds: List<Cond>) {
     private val since = SystemClock.elapsedRealtime()
-    private var base: Bitmap? = d.latestFrame()?.let { VScreenPerception.small(it) }
+    private val needDiff = conds.any { it.kind == "change" || it.kind == "still" }
+    private fun baseline() = if (conds.any { it.kind == "change" }) d.latestFrame()?.let { VScreenPerception.small(it) } else null
+    private var base: Bitmap? = baseline()
     private var prev: Bitmap? = null
     private val stillMs = HashMap<Int, Long>()
     private var lastPoll = 0L
@@ -41,7 +43,7 @@ internal class Probe(private val h: VScreenOffloadHandler, private val d: VScree
     fun close() { base?.recycle(); base = null; prev?.recycle(); prev = null }
 
     /** Re-take the baseline (a kept watch starts from the moment the turn ended). */
-    fun rebase() { base?.recycle(); base = d.latestFrame()?.let { VScreenPerception.small(it) }; stillMs.clear() }
+    fun rebase() { base?.recycle(); base = baseline(); stillMs.clear() }
 
     private fun scaled(c: Cond, b: Bitmap): Rect? = c.area?.let { r ->
         val k = b.width.toDouble() / maxOf(1, d.width)
@@ -104,7 +106,7 @@ internal class Probe(private val h: VScreenOffloadHandler, private val d: VScree
         lastPoll = now
         if (wantsText) VScreenPerception.hurry(d.displayId)
         val full = d.latestFrame()
-        val cur = full?.let { VScreenPerception.small(it) }
+        val cur = if (needDiff) full?.let { VScreenPerception.small(it) } else null
         try {
             for ((i, c) in conds.withIndex()) {
                 val hit: String? = when (c.kind) {
@@ -194,6 +196,9 @@ internal fun VScreenOffloadHandler.runSegment(sid: String, d: VScreenDisplay, st
     if (prof["pause"] != null && prof["resume"] == null) attention += "只记了暂停、没记继续：回合制没启用（note resume \"<继续的步骤>\"）"
     if (prof["resume"] != null && prof["pause"] == null) attention += "只记了继续、没记暂停：回合制没启用（note pause \"<暂停的步骤>\"）"
     val realtime = turnBased || prof["realtime"] == "true"
+    val goal = steps.lastOrNull()?.takeIf { it.waitNew }
+    if (goal != null && (realtime || steps.any { it.kind == "use" }))
+        throw ActionError("INVALID_STEP", "wait-new 不支持实时模式或保存段")
     val stop = if (o.stop.isNotEmpty()) Probe(this, d, o.stop) else null
     var resumed = false
     var stoppedBy: String? = null
@@ -210,6 +215,30 @@ internal fun VScreenOffloadHandler.runSegment(sid: String, d: VScreenDisplay, st
     // Where the agent last tapped in this segment: typing must go to a field there (BackgroundOperation.typeFact).
     var lastTap: Pair<Int, Int>? = null
     fun line(s: String) { done += s }
+    fun goalSeen(target: String): Boolean {
+        val pkg = VScreenShell.topPackage(d.displayId) ?: throw StepRefused("NO_TARGET", "无法核对副屏应用")
+        val roots = BackgroundOperation.nodeRoots(d.displayId).filter { it.packageName?.toString() == pkg && it.window?.displayId == d.displayId }
+        var count = 0
+        var hasText = false
+        fun seen(n: android.view.accessibility.AccessibilityNodeInfo, depth: Int, win: Int): Boolean {
+            if (++count > 400 || depth > 32 || n.windowId != win) throw StepRefused("NO_BASELINE", "无法完整检查目标树")
+            if (n.isPassword || n.packageName?.toString() != pkg) return false
+            if (n.isVisibleToUser) {
+                for (value in listOf(n.text, n.contentDescription)) if (!value.isNullOrBlank()) {
+                    hasText = true
+                    if (value.contains(target)) return true
+                }
+            }
+            for (i in 0 until n.childCount) {
+                val child = n.getChild(i) ?: throw StepRefused("NO_BASELINE", "控件树发生变化")
+                if (seen(child, depth + 1, win)) return true
+            }
+            return false
+        }
+        val hit = roots.any { seen(it, 0, it.windowId) }
+        if (!hasText || VScreenShell.topPackage(d.displayId) != pkg) throw StepRefused("NO_BASELINE", "无可靠无障碍文本，请重新观察")
+        return hit
+    }
     fun runOne(step: Step, label: String, depth: Int, quick: Boolean) {
         if (stoppedBy != null) return
         if (missed != null) { skipped++; return }
@@ -219,6 +248,7 @@ internal fun VScreenOffloadHandler.runSegment(sid: String, d: VScreenDisplay, st
             val seg = app?.let { VScreenMap.segment(it, name) } ?: throw StepRefused("NOT_FOUND", "没有叫“$name”的段（${app ?: "当前应用"}）：note 能看到保存过的段")
             if (depth >= 3) throw StepRefused("INVALID_STEP", "段里 use 套用太深（最多 3 层）")
             val inner = runCatching { Steps.parseAll(seg.steps) }.getOrElse { throw StepRefused("INVALID_STEP", "段“$name”的步骤读不懂：${it.message}") }
+            if (inner.any { it.waitNew }) throw StepRefused("INVALID_STEP", "wait-new 不能嵌套")
             line("$label use $name（${inner.size} 步）")
             VScreenMap.markUsed(app, name)
             inner.forEachIndexed { i, st -> runOne(st, "$label.${i + 1}", depth + 1, quick) }
@@ -229,6 +259,22 @@ internal fun VScreenOffloadHandler.runSegment(sid: String, d: VScreenDisplay, st
             if (w.stopped != null) { stoppedBy = w.stopped; line("$label 等 ${s1(step.ms ?: 0)}：${s1(w.ms)} 时停止条件 ${w.stopped}") }
             else line("$label 等了 ${s1(w.ms)}")
             return
+        }
+        if (step.waitNew) {
+            val target = step.until!!.single().text!!
+            val deadline = SystemClock.elapsedRealtime() + (step.untilMs ?: Steps.WAIT_DEFAULT_MS)
+            var hits = 0
+            while (true) {
+                ensureSegment(sid, d)
+                stop?.poll()?.let { stoppedBy = it; line("$label 停止条件 $it"); return }
+                val seen = goalSeen(target)
+                hits = if (seen) hits + 1 else 0
+                ensureSegment(sid, d)
+                val left = deadline - SystemClock.elapsedRealtime()
+                if (left < 0) { missed = "第 $label 步未在时限内连续两次看到新文字"; line("$label wait-new 超时"); return }
+                if (hits >= 2) { line("$label 两次观察到目标文字（非业务成功证明）"); return }
+                Thread.sleep(minOf(80L, maxOf(1L, left)))
+            }
         }
         if (step.kind == "wait") {
             val p = Probe(this, d, step.until!!)
@@ -248,7 +294,11 @@ internal fun VScreenOffloadHandler.runSegment(sid: String, d: VScreenDisplay, st
         }
         // An action.
         stop?.poll()?.let { stoppedBy = it; line("$label 没做（${step.raw}）：停止条件 $it 已经满足"); return }
-        val conds = step.until ?: if (quick) null else listOf(Cond("stable", "still"))
+        val direct = goal != null && depth == 0 && step === steps[steps.lastIndex - 1]
+        if (direct && goalSeen(goal!!.until!!.single().text!!))
+            throw StepRefused("GOAL_PRESENT", "操作前已存在目标文字，未执行该动作")
+        if (direct) stop?.poll()?.let { stoppedBy = it; return }
+        val conds = step.until ?: if (quick || direct) null else listOf(Cond("stable", "still"))
         val probe = conds?.let { Probe(this, d, it) }
         try {
             val done1 = doAction(sid, d, step, o.confirmed, lastTap)
@@ -260,6 +310,7 @@ internal fun VScreenOffloadHandler.runSegment(sid: String, d: VScreenDisplay, st
                 missed = "第 $label 步 ${step.raw}：${done1.miss}"
                 return
             }
+            if (direct) { line("$label $fact；直接等新文字"); return }
             if (probe == null) { line("$label ${step.raw} → $fact"); Thread.sleep(80); return }
             val w = waitOn(d, probe, maxMs, stop)
             val waitTxt = when {
@@ -592,6 +643,7 @@ internal fun VScreenOffloadHandler.act(sid: String?, args: OffloadArgs): NativeO
     val s = sid ?: throw ActionError("NO_SESSION", "没有会话（请求头 X-VScreen-Session）")
     val body = args.positional.joinToString(" ").trim()
     val steps = if (body.isEmpty()) emptyList() else Steps.parseAll(body)
+    if (steps.any { it.waitNew } && args.get("save") != null) throw ActionError("INVALID_STEP", "wait-new 不可保存")
     val stop = args.get("stop")?.let { Steps.conds(it) }.orEmpty()
     val keep = args.get("keep")?.lowercase()?.also {
         if (it !in setOf("notify", "wake")) throw ActionError("INVALID_ARGS", "--keep notify（通知用户）或 --keep wake（发事件给调用方，用 events 取）")

@@ -4,6 +4,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SegmentGuardTest {
+    @Test fun terminalGoalIsExplicit() {
+        val goal = Steps.parseAll("tap 1 2; wait-new text:详情 2s").last()
+        assertTrue(goal.waitNew)
+        assertEquals(2000L, goal.untilMs!!)
+        assertFalse(Steps.parseAll("tap 1 2; wait text:详情").last().waitNew)
+    }
+    @Test fun rejectUnsafeGoalShapes() {
+        for (s in listOf("wait-new text:a", "tap 1 2; wait-new text:a; back", "type abc; wait-new text:a",
+            "tap 1 2 until change; wait-new text:a", "back; wait-new still", "back; wait-new text:a or text:b")) {
+            assertTrue(s, runCatching { Steps.parseAll(s) }.isFailure)
+        }
+    }
     @Test fun ownershipAndGenerationAreBothRequired() {
         assertNull(SegmentGuard.block(false, false, true, true))
         assertEquals("USER_STOPPED", SegmentGuard.block(true, true, false, false))

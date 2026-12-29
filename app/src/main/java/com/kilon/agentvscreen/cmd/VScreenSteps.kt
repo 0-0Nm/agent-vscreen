@@ -40,6 +40,7 @@ internal data class Step(
     /** until … (or, for wait, what it waits for); null = the default wait. */
     val until: List<Cond>? = null,
     val untilMs: Long? = null,
+    val waitNew: Boolean = false,
 ) {
     val isAction: Boolean get() = kind !in setOf("wait", "sleep", "use")
 }
@@ -100,7 +101,15 @@ internal object Steps {
     fun parseAll(body: String): List<Step> {
         val parts = split(body)
         if (parts.size > MAX_STEPS) throw ActionError("INVALID_STEP", "一段最多 $MAX_STEPS 步（收到 ${parts.size} 步）：分成几段 act")
-        return parts.map { parse(it) }
+        val steps = parts.map { parse(it) }
+        steps.forEachIndexed { i, step ->
+            if (step.waitNew) {
+                val prior = steps.getOrNull(i - 1)
+                if (i != steps.lastIndex || prior == null || prior.kind !in setOf("tap", "key") || prior.until != null)
+                    bad(step.raw, "wait-new 只能在未带 until 的 tap/key 后作为最后一步")
+            }
+        }
+        return steps
     }
 
     /** One step. Throws INVALID_STEP with what was wrong and how to write it. */
@@ -156,6 +165,12 @@ internal object Steps {
             }
             "back" -> Step(raw, "key", text = "back", until = until, untilMs = untilMs)
             "enter" -> Step(raw, "key", text = "enter", until = until, untilMs = untilMs)
+            "wait-new" -> {
+                if (args.isEmpty() || until != null) bad(raw, "wait-new text:新文字 [时长]")
+                val (cs, max) = condsWithMax(args)
+                if (cs.singleOrNull()?.kind != "text") bad(raw, "wait-new 仅支持单个 text: 条件")
+                Step(raw, "wait", until = cs, untilMs = max ?: WAIT_DEFAULT_MS, waitNew = true)
+            }
             "wait", "等" -> {
                 if (args.isEmpty()) bad(raw, "wait <条件> [最长时长] 或 wait 时长")
                 val only = duration(args[0])
