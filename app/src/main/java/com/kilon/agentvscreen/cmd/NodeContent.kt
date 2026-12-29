@@ -122,9 +122,11 @@ internal object NodeContent {
                         val signal = A11y.Companion.Signal(pkg, window)
                         val end = android.os.SystemClock.elapsedRealtime() + args[2].toLong()
                         var probes = 0
+                        var wakeups = 0
                         var changed = false
                         if (!A11y.listener.compareAndSet(null, signal)) fail("NODE_BUSY")
                         try {
+                            A11y.syncSubscription()
                             while (true) {
                                 guard()
                                 if (!node.refresh() || !allowed(node, window) || node.window?.displayId != id) fail("STALE_NODE")
@@ -136,11 +138,19 @@ internal object NodeContent {
                                 val left = end - android.os.SystemClock.elapsedRealtime()
                                 if (left <= 0) break
                                 val pulse = signal.pulse.poll(minOf(250L, left), java.util.concurrent.TimeUnit.MILLISECONDS)
-                                if (pulse != null && left > 50) Thread.sleep(50L)
+                                if (pulse != null) {
+                                    wakeups++
+                                    val remaining = end - android.os.SystemClock.elapsedRealtime()
+                                    if (remaining > 0) Thread.sleep(minOf(remaining, 50L))
+                                    signal.pulse.clear()
+                                }
                             }
-                        } finally { A11y.listener.compareAndSet(signal, null) }
+                        } finally {
+                            A11y.listener.compareAndSet(signal, null)
+                            A11y.syncSubscription()
+                        }
                         recheck()
-                        return@agentAction out.put("changed", changed).put("timedOut", !changed).put("probes", probes)
+                        return@agentAction out.put("changed", changed).put("timedOut", !changed).put("probes", probes).put("eventWakeups", wakeups)
                     }
                     val raw = node.text ?: fail("STALE_NODE")
                     if (raw.length > 4_194_304) fail("TEXT_TOO_LARGE")

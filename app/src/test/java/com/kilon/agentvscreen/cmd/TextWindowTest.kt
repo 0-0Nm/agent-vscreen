@@ -52,6 +52,15 @@ class TextWindowTest {
             assertEquals(0, dir.listFiles()!!.size)
         } finally { dir.deleteRecursively() }
     }
+    @Test fun wakeupRequiresBothPackageAndWindow() {
+        val s = com.kilon.agentvscreen.host.VScreenAccessibilityService.Companion.Signal("app", 5)
+        assertTrue(s.matches("app", 5))
+        assertFalse(s.matches("other", 5))
+        assertFalse(s.matches(null, 5))
+        assertFalse(s.matches("app", 6))
+        assertTrue(s.pulse.offer(true))
+        assertFalse(s.pulse.offer(true))
+    }
     @Test fun exactExportAndCancellation() {
         val dir = java.nio.file.Files.createTempDirectory("atvsx-test").toFile()
         try {

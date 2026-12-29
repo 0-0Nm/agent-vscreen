@@ -16,19 +16,46 @@ class VScreenAccessibilityService : AccessibilityService() {
     companion object {
         // Wake only the currently registered window. Never retain event text or nodes.
         internal class Signal(val pkg: String, val windowId: Int) {
+            fun matches(name: String?, id: Int) = windowId >= 0 && windowId == id && name == pkg
             val pulse = java.util.concurrent.ArrayBlockingQueue<Boolean>(1)
         }
         internal val listener = java.util.concurrent.atomic.AtomicReference<Signal?>()
+        internal fun syncSubscription() {
+            val service = instance ?: return
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                if (instance === service) service.updateMask()
+            }
+        }
         @Volatile private var instance: VScreenAccessibilityService? = null
         fun getInstance(): VScreenAccessibilityService? = instance
     }
 
-    override fun onServiceConnected() { instance = this; AppLogger.info("A11y", "connected"); com.kilon.agentvscreen.ui.Overlay.rehost() }
+    // Content notifications are only needed during a bounded wait. The event
+    // is a hint: no event text or source is read; the worker refreshes the node.
+    private var added = 0
+    private fun updateMask() {
+        runCatching {
+            val info = serviceInfo ?: return
+            val wanted = AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED
+            if (listener.get() != null) {
+                val extra = wanted and info.eventTypes.inv()
+                if (extra == 0) return
+                info.eventTypes = info.eventTypes or extra
+                serviceInfo = info
+                added = added or extra
+            } else if (added != 0) {
+                info.eventTypes = info.eventTypes and added.inv()
+                serviceInfo = info
+                added = 0
+            }
+        }
+    }
+    override fun onServiceConnected() { instance = this; updateMask(); AppLogger.info("A11y", "connected"); com.kilon.agentvscreen.ui.Overlay.rehost() }
     override fun onUnbind(intent: android.content.Intent?): Boolean { instance = null; A11yHeal.onLost(applicationContext); com.kilon.agentvscreen.ui.Overlay.rehost(); return super.onUnbind(intent) }
     override fun onDestroy() { instance = null; super.onDestroy() }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val target = listener.get() ?: return
-        if (event != null && event.windowId == target.windowId && event.packageName?.toString() == target.pkg)
+        if (event != null && target.matches(event.packageName?.toString(), event.windowId))
             target.pulse.offer(true)
     }
     override fun onInterrupt() {}
