@@ -19,6 +19,15 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal object RenderPolicy {
+    const val MOTION_SAMPLE = """<html lang="zh"><style>
+    *{box-sizing:border-box}body{margin:0;background:#0b1c27;color:#ecfff7;font:16px sans-serif;padding:12vh 8vw}
+    small{color:#86dec6;letter-spacing:3px}h1{font-size:34px;margin:12px 0}p{line-height:1.65;color:#b2ccd1}
+    .sky{position:relative;overflow:hidden;height:36vh;margin:32px 0;border-radius:26px;background:linear-gradient(#102838,#28696d)}
+    .sky:after{content:'';position:absolute;bottom:-50%;left:-12%;width:124%;height:85%;border-radius:50%;background:#123a42;box-shadow:0 -10px #387977}
+    #sun{position:absolute;left:12%;top:48%;width:18vw;height:18vw;border-radius:50%;background:#ffe0ad;box-shadow:0 0 32px #ffc46e70;animation:rise 3s ease-in-out infinite alternate}
+    @keyframes rise{to{left:63%;top:14%}}@media(prefers-reduced-motion:reduce){#sun{animation:none}}
+    </style><body><small>ATVSX / MOTION</small><h1>潮汐之间</h1><div class="sky"><div id="sun"></div></div>
+    <p>开启悬浮预览，点 ▶ 观察日轮移动。工作台保留快照。</p></body></html>"""
     const val LIMIT = 6 * 1024 * 1024
     fun validSize(w: Int, h: Int) = w in 240..1600 && h in 240..2400 && w * h <= 2400000
     fun page(html: String, bundle:Boolean=false): String {

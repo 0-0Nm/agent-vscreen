@@ -20,6 +20,7 @@ internal object CanvasBounds {
     const val MOTION_MS = 10_000L
     fun allowMotion(now:Long, until:Long, samePage:Boolean, visible:Boolean, unlocked:Boolean) =
         now < until && samePage && visible && unlocked
+    fun remaining(until:Long,now:Long) = seconds(until,now).coerceIn(0L,MOTION_MS/1000L)
     fun delayMs(cost:Long) = (66L - cost.coerceAtLeast(0)).coerceAtLeast(32L)
     fun clamp(pos:Int, available:Int, size:Int)=pos.coerceIn(0,maxOf(0,available-size))
     fun edge(x:Int,available:Int,size:Int)=if(x+size/2<available/2) 0 else maxOf(0,available-size)
@@ -86,7 +87,7 @@ internal object CanvasFloat {
             val display=requireNotNull(s.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY))
             val c=s.createWindowContext(display,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,null)
             locked=s.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked!=false
-            panel=Panel(c);panel?.add();visible.value=true;"已开启 · 拖动标题栏移动，点标题收起"
+            panel=Panel(c);panel?.add();visible.value=true;"已开启 · 拖标题移动，点标题收起，▶ 看 10 秒动效"
         }catch(_:Exception){hide();"系统未允许显示预览窗，请检查悬浮窗权限"}
     }
     private class Panel(val c:Context){
@@ -109,7 +110,10 @@ internal object CanvasFloat {
         val foot=label(12f,"");var mini=false;var wide=false;var right=true
         val handler=Handler(Looper.getMainLooper())
         val tick=object:Runnable{override fun run(){if(panel===this@Panel)bind(RenderStudio.preview.value)}}
-        private val play=label(18f,"▶")
+        private val play=label(18f,"▶").apply {
+            background=GradientDrawable().apply { cornerRadius=dp(14).toFloat();setColor(Color.rgb(25,60,64)) }
+            isFocusable=true
+        }
         private var until=0L
         private var revision=-1L
         private val keyguard=c.getSystemService(KeyguardManager::class.java)
@@ -135,12 +139,20 @@ internal object CanvasFloat {
         }
         private val refreshMotion=Runnable { if(canDraw()) motion.invalidate() else stopMotion() }
         private val finishMotion=Runnable { stopMotion() }
+        private val countdown=object:Runnable {
+            override fun run(){
+                if(!canDraw()){stopMotion();return}
+                val left=CanvasBounds.remaining(until,SystemClock.elapsedRealtime())
+                handle.text="动效 ${left}s −"
+                handler.postDelayed(this,1000L)
+            }
+        }
         private fun startMotion(){
             if(mini || !unlocked() || panel!==this || RenderStudio.latest==null)return
             revision=RenderStudio.preview.value.revision
             until=SystemClock.elapsedRealtime()+CanvasBounds.MOTION_MS
-            play.text="■";play.contentDescription="停止连续预览，返回快照"
-            handle.text="动效  −"
+            play.setTextColor(Color.rgb(255,208,140));play.text="■";play.contentDescription="停止连续预览，返回快照"
+            handler.removeCallbacks(countdown);handler.post(countdown)
             image.visibility=View.INVISIBLE
             motion.setLayerType(View.LAYER_TYPE_SOFTWARE,null)
             motion.visibility=View.VISIBLE
@@ -148,11 +160,11 @@ internal object CanvasFloat {
             motion.invalidate()
         }
         fun stopMotion(){
-            until=0L;revision=-1L
+            until=0L;revision=-1L;handler.removeCallbacks(countdown)
             handler.removeCallbacks(refreshMotion);handler.removeCallbacks(finishMotion)
             motion.visibility=View.GONE;motion.setLayerType(View.LAYER_TYPE_NONE,null)
             image.visibility=View.VISIBLE
-            play.text="▶";play.contentDescription="连续预览当前页面 10 秒"
+            play.setTextColor(mint);play.text="▶";play.contentDescription="连续预览当前页面 10 秒"
             if(!mini)handle.text="画布 #${RenderStudio.preview.value.frame}  −"
         }
         fun add(){
@@ -195,7 +207,7 @@ internal object CanvasFloat {
             play.visibility=if(mini || p.image==null)View.GONE else View.VISIBLE
             resize.visibility=if(mini)View.GONE else View.VISIBLE;body.visibility=resize.visibility
             image.setImageBitmap(if(mini)null else p.image);empty.visibility=if(p.image==null)View.VISIBLE else View.GONE
-            handle.text=if(mini)"◉  #${p.frame}  ＋" else if(until!=0L) "动效  −" else "画布 #${p.frame}  −"
+            handle.text=if(mini)"◉  #${p.frame}  ＋" else if(until!=0L) "动效 ${CanvasBounds.remaining(until,SystemClock.elapsedRealtime())}s −" else "画布 #${p.frame}  −"
             foot.visibility=if(t==null)View.GONE else View.VISIBLE
             if(t!=null){val left=CanvasBounds.seconds(t.until,SystemClock.elapsedRealtime());val pending=p.request!=null
                 foot.text=if(pending)"核对申请 #${t.serial} · ${left}s" else "收回调试 · ${left}s"

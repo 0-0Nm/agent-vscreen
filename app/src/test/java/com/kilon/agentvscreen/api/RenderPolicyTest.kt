@@ -2,6 +2,16 @@ package com.kilon.agentvscreen.api
 import org.junit.Assert.*
 import org.junit.Test
 class RenderPolicyTest {
+    @Test fun boundedCountdown(){
+        val b=com.kilon.agentvscreen.ui.CanvasBounds
+        assertEquals(10L,b.remaining(15000,5000));assertEquals(1L,b.remaining(15000,14999))
+        assertEquals(0L,b.remaining(15000,15001))
+    }
+    @Test fun sampleIsOfflineAndRespectsReducedMotion(){
+        val source=RenderPolicy.page(RenderPolicy.MOTION_SAMPLE)
+        assertTrue(source.contains("connect-src 'none'"));assertFalse(source.contains("https:"))
+        assertTrue(source.contains("prefers-reduced-motion"));assertTrue(source.contains("@keyframes rise"))
+    }
     @Test fun motionRequiresCurrentVisibleUnlockedPage(){
         val b=com.kilon.agentvscreen.ui.CanvasBounds
         assertTrue(b.allowMotion(9999,10000,true,true,true))

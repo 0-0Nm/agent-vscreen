@@ -105,12 +105,15 @@ internal fun RenderStudioCard(active: Boolean, canApprove: () -> Boolean) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = gap) {
                             Text("〈 / 〉", style = MaterialTheme.typography.headlineMedium, color = accent)
                             Text("选取文件或试用示例", color = colors.onSurfaceVariant)
+                            TextButton(onClick = { submit { listOf("open", RenderPolicy.MOTION_SAMPLE) } }) { Text("试用动效示例") }
                         }
                     }
                     if (busy) CircularProgressIndicator(color = accent)
                 }
             }
-            if (image != null) Text("快照自动同步 · 第 ${preview.frame} 帧 · 不可点击", style = MaterialTheme.typography.labelSmall, color = accent)
+            if (image != null) Text(
+                if (floating) "此处是快照 · 点浮窗 ▶ 看 10 秒动效，■ 返回快照" else "快照 #${preview.frame} · 开启悬浮预览可查看动效",
+                style = MaterialTheme.typography.labelSmall, color = accent)
             if(active && preview.local) {
                 preview.request?.let { ticket ->
                     Text("会话 ${ticket.session} 申请调试 · #${ticket.serial}",style=MaterialTheme.typography.titleMedium)
