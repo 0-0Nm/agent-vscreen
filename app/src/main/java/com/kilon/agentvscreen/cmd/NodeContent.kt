@@ -79,7 +79,7 @@ internal object NodeContent {
                             if (t.length > 4_194_304 - chars) { cut = true; return }
                             chars += t.length
                             val text = t.toString()
-                            val digest = TextWindow.digest(TextWindow.bytes(text))
+                            val digest = TextWindow.stamp(text, ::guard).sha256
                             items.put(JSONObject().put("ref", key(n, route, digest)).put("lengthUtf16", text.length)
                                 .put("preview", TextWindow.read(text, 0, 32).text))
                         }
@@ -133,7 +133,7 @@ internal object NodeContent {
                                 val value = node.text ?: fail("STALE_NODE")
                                 if (value.length > 4194304) fail("TEXT_TOO_LARGE")
                                 probes++
-                                val observed = TextWindow.digest(TextWindow.bytes(value.toString()))
+                                val observed = TextWindow.stamp(value.toString(), ::guard).sha256
                                 if (key(node, path.joinToString("."), observed) != args[1]) { changed = true; break }
                                 val left = end - android.os.SystemClock.elapsedRealtime()
                                 if (left <= 0) break
@@ -156,13 +156,16 @@ internal object NodeContent {
                     if (raw.length > 4_194_304) fail("TEXT_TOO_LARGE")
                     guard()
                     val text = raw.toString()
-                    val bytes = TextWindow.bytes(text)
+                    val exportBytes = if (export) TextWindow.bytes(text) else null
                     guard()
-                    val digest = TextWindow.digest(bytes)
+                    val stamp = if (exportBytes == null) TextWindow.stamp(text, ::guard)
+                        else TextWindow.Stamp(TextWindow.digest(exportBytes), exportBytes.size)
+                    val digest = stamp.sha256
                     guard()
                     if (key(node, path.joinToString("."), digest) != args[1]) fail("STALE_NODE")
-                    out.put("sha256", digest).put("bytes", bytes.size).put("lengthUtf16", text.length)
-                    if (export) {
+                    out.put("sha256", digest).put("bytes", stamp.size).put("lengthUtf16", text.length)
+                    if (exportBytes != null) {
+                        val bytes = exportBytes
                         val expected = args.getOrNull(2)
                         if (expected != null && expected != digest) fail("HASH_MISMATCH")
                         recheck()

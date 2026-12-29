@@ -20,6 +20,30 @@ internal object TextWindow {
     fun bytes(text: String): ByteArray = text.toByteArray(Charsets.UTF_8).also {
         require(String(it, Charsets.UTF_8) == text)
     }
+    data class Stamp(val sha256: String, val size: Int)
+    // Revalidate the whole observation without retaining its contents across calls.
+    fun stamp(text: String, guard: () -> Unit): Stamp {
+        guard()
+        if (text.length <= 16384) {
+            val data = bytes(text)
+            return Stamp(digest(data), data.size)
+        }
+        val md = MessageDigest.getInstance("SHA-256")
+        val encoder = Charsets.UTF_8.newEncoder()
+        val source = java.nio.CharBuffer.wrap(text)
+        val buffer = java.nio.ByteBuffer.allocate(65536)
+        var size = 0
+        do {
+            guard()
+            buffer.clear()
+            val state = encoder.encode(source, buffer, true)
+            require(!state.isError)
+            size += buffer.position()
+            md.update(buffer.array(), 0, buffer.position())
+        } while (state.isOverflow)
+        guard()
+        return Stamp(md.digest().joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }, size)
+    }
     fun digest(data: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(data)
         .joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
 

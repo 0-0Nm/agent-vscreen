@@ -61,6 +61,22 @@ class TextWindowTest {
         assertTrue(s.pulse.offer(true))
         assertFalse(s.pulse.offer(true))
     }
+    @Test fun boundedUtf8MatchesWholeTextAcrossBufferEdges() {
+        for (len in listOf(0, 16384, 16385, 65533, 65534, 65535, 65536, 65537)) {
+            val text = "a".repeat(len) + "🚀文\r\n".repeat(20000)
+            val data = TextWindow.bytes(text)
+            val stamp = TextWindow.stamp(text) {}
+            assertEquals(TextWindow.digest(data), stamp.sha256)
+            assertEquals(data.size, stamp.size)
+        }
+        val bad = "a".repeat(65535) + 0xD800.toChar()
+        assertTrue(runCatching { TextWindow.stamp(bad) {} }.isFailure)
+    }
+    @Test fun stampCanStopBetweenBuffers() {
+        var checks = 0
+        assertTrue(runCatching { TextWindow.stamp("x".repeat(500000)) { check(++checks < 3) } }.isFailure)
+        assertEquals(3, checks)
+    }
     @Test fun exactExportAndCancellation() {
         val dir = java.nio.file.Files.createTempDirectory("atvsx-test").toFile()
         try {
