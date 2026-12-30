@@ -2,6 +2,15 @@ package com.kilon.agentvscreen.api
 import org.junit.Assert.*
 import org.junit.Test
 class RenderPolicyTest {
+    @Test fun logReadsNeverStartTurns() {
+        for (a in listOf(listOf("status"),listOf("devil-log"), listOf("devil-log","--lines","2"),listOf("devil-log","--lines","101")))
+            assertTrue(TaskGuide.outsideTurn(a))
+    }
+    @Test fun actionsCannotUseReadOnlyDispatch() {
+        for (v in listOf("act","launch","claim","connect","release","stop","done","devil-log-extra"))
+            assertFalse(TaskGuide.outsideTurn(listOf(v,"devil-log")))
+        assertFalse(TaskGuide.outsideTurn(emptyList()))
+    }
     @Test fun singleArgumentVerbsRejectTrailingInput() {
         for (v in listOf("close", "relinquish", "demo", "reload", "status", "capture", "request")) {
             assertTrue(RenderPolicy.acceptsArity(listOf(v)))

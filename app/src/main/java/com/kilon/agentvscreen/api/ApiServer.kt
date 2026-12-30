@@ -411,7 +411,7 @@ class ApiServer(private val ctx: Context) {
             val result = BridgeOp.litLaunchTest(session, args)
             return NativeOffloadResult(if (result.optBoolean("ok")) 0 else 1, result.toString())
         }
-        if (argv.firstOrNull()=="status") return handler.handle(NativeOffloadRequest(listOf("vscreen")+argv,session))
+        if (TaskGuide.outsideTurn(argv)) return handler.handle(NativeOffloadRequest(listOf("vscreen")+argv,session))
         if (argv.firstOrNull() in setOf("connection-status", "connect", "reconnect", "display-diagnostics", "screen-preflight")) {
             fun denied(code:String, stage:String? = null) = NativeOffloadResult(1, JSONObject().put("ok",false).put("code",code).put("stage",stage ?: code).put("next",if (code == "NOT_CONNECTED") "connection-status" else "help preflight")
                 .put("app_launched",false).put("fallback_allowed",false).put("runtime_verified",false).toString())
