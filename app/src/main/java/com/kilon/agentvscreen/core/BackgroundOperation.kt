@@ -750,6 +750,7 @@ object BackgroundOperation {
             inspectorViews.clear()
             manualView = null
             checked = null
+            workLease = null
             display = null
             cur
         }
@@ -797,6 +798,7 @@ object BackgroundOperation {
         if (sessionId.isEmpty()) return
         synchronized(lock) {
         if (com.kilon.agentvscreen.api.Turns.sessions().contains(sessionId)) return
+        if (workLease?.t?.pin?.sid == sessionId) workLease = null
         tasks.remove(sessionId); turns.remove(sessionId)
         // A finger the agent left down (run … --keep without a release) never outlives the turn.
         if (_state.value.ownerSessionId == sessionId) display?.let { d ->
@@ -833,6 +835,7 @@ object BackgroundOperation {
         if (s.displayId == null || s.ownerSessionId != sessionId) return false
         mainHandler.removeCallbacks(idlePark)
         display?.takeIf { it.parked }?.let { d -> Thread { runCatching { unpark(d) } }.apply { isDaemon = true }.start() }
+        workLease = null
         checked = null
         _state.update { it.copy(takeoverSessionId = sessionId) }
         return true
@@ -840,6 +843,8 @@ object BackgroundOperation {
 
     /** 1.1: the user's Stop: refuse the agent (USER_STOPPED) until [userResume]; a finger the agent holds is lifted. */
     fun userStop() {
+        workLease = null
+        localPermit.set(null)
         checked = null
         val d = display
         _state.update { it.copy(userStopped = true, stoppedAt = System.currentTimeMillis(), takeoverSessionId = null, operating = false) }
@@ -1090,6 +1095,47 @@ object BackgroundOperation {
     }
     @Volatile private var checked: Checked? = null
     @Volatile private var litAttempt: Long? = null
+    private class LocalPermit(val pkg:String, val at:Long)
+    private val localPermit = java.util.concurrent.atomic.AtomicReference<LocalPermit?>(null)
+    internal fun allowNextWork(pkg: String) {
+        check(currentDisplay() == null && !_state.value.userStopped)
+        localPermit.set(LocalPermit(pkg, SystemClock.elapsedRealtime()))
+    }
+    private class Work(val t:SearchTicket, val service:VScreenAccessibilityService, val controls:LitControls, var pending:Boolean=false)
+    @Volatile private var workLease: Work? = null
+    internal fun workAction(sid:String, a:List<String>):org.json.JSONObject {
+        fun errorResult(code:String) = org.json.JSONObject().put("ok",false).put("code",code).put("dispatch_attempted",false)
+        if (!LitPolicy.workArgs(a,"act")) return errorResult("INVALID_ARGS")
+        val w = workLease ?: return errorResult("NO_GRANT")
+        val t = w.t
+        val d = t.pin.screen
+        if (sid != t.pin.sid || a[3] != d.displayId.toString() || a[4] != d.generation.toString()) return errorResult("SESSION_MISMATCH")
+        val body = a[1]
+        return synchronized(inspectorUseLock) {
+            if (!LitPolicy.workValid(SystemClock.elapsedRealtime()-t.at,workLease === w,w.pending,body))
+                return@synchronized errorResult(if (w.pending && body != "clear") "CLEAR_FIRST" else "EXPIRED")
+            fun guard() {
+                check(workLease === w && SystemClock.elapsedRealtime()-t.at in 0L until 120000L)
+                check(t.sample()==t.task && VScreenAccessibilityService.getInstance() === w.service)
+                searchLights(d)
+                check(checked === t.pin && workLease === w && !Thread.currentThread().isInterrupted)
+            }
+            try {
+                val code = w.controls.perform(body,::guard)
+                w.pending = code == "TYPE"
+                org.json.JSONObject().put("ok",true).put("code",code + (if (code in listOf("TYPE","CLEAR")) "_VERIFIED" else "_ACCEPTED"))
+                    .put("dispatch_attempted",true).put("clear_required",w.pending).put("mode","work")
+            } catch (_: Exception) {
+                workLease = null
+                errorResult("WORK_UNCONFIRMED").put("dispatch_attempted",w.controls.attempted)
+                    .put("may_remain",w.pending || (body.startsWith("type ") && w.controls.attempted))
+            }
+        }
+    }
+    internal fun workLaunch(sid:String, a:List<String>):org.json.JSONObject {
+        if (!LitPolicy.workArgs(a,"launch")) return org.json.JSONObject().put("ok",false).put("code","INVALID_ARGS")
+        return runLit(sid,listOf("lit-launch-test",a[1],a[3],a[4],a[5]),null,workMode=true)
+    }
     private class SearchTicket(val pin: Checked, val pkg: String, val task: Int, val at: Long,
                                val sample: () -> Int?)
     @Volatile private var searchTicket: SearchTicket? = null
@@ -1452,17 +1498,18 @@ object BackgroundOperation {
         "已确认应用在副屏，未启用熄屏运行"
     }
     internal fun litLaunchTest(sid: String, args: List<String>, fromLitOnly: Boolean = false): org.json.JSONObject = runLit(sid,args,null,fromLitOnly)
-    private fun runLit(sid: String, args: List<String>, manual: VScreenDisplay?, fromLitOnly: Boolean = false): org.json.JSONObject = synchronized(inspectorUseLock) {
-        navGrant = null
-        fieldTicket.set(null)
-        searchTicket = null
+    private fun runLit(sid: String, args: List<String>, manual: VScreenDisplay?, fromLitOnly: Boolean = false, workMode: Boolean = false): org.json.JSONObject = synchronized(inspectorUseLock) {
         var sent = false
         fun fail(code: String): Nothing = throw ActionError(code, code)
         val out = org.json.JSONObject().put("strict_background_ready",false).put("fallback_allowed",false)
         try {
             if (!LitPolicy.valid(args) || !DisplayGuard.sessionValid("lit-launch-test",sid)) fail("INVALID_ARGS")
             val pkg = args[1]
-            if (!LitPolicy.matches(pkg)) fail("NOT_TEST_TARGET")
+            val permit = localPermit.get()
+            val local = workMode && !LitPolicy.matches(pkg)
+            if (local) {
+                if (permit == null || permit.pkg != pkg || SystemClock.elapsedRealtime()-permit.at !in 0L until 120000L) fail("LOCAL_APP_CONSENT_REQUIRED")
+            } else if (!LitPolicy.matches(pkg)) fail("NOT_TEST_TARGET")
             val pin = if (manual == null) checked ?: fail("PREFLIGHT_REQUIRED") else
                 Checked(sid,manual,manual.rotation,DisplayGuard.verifyRemote(manual))
             val d = manual ?: checkedScreen(sid, diagnostic = true)
@@ -1480,6 +1527,10 @@ object BackgroundOperation {
                     relay.reserved() != null || relay.count() > 0 ||
                     !com.kilon.agentvscreen.host.DevilLog.isEnabled()) fail("TEST_UNAVAILABLE")
                 if (pkg == ctx().packageName || VScreenShell.isProtected(pkg) || VScreenStore.ruleFor(pkg) in setOf(VScreenStore.Rule.BLOCK, VScreenStore.Rule.READONLY)) fail("APP_BLOCKED")
+                if (workMode) {
+                    val info = ctx().packageManager.getApplicationInfo(pkg,0)
+                    if (!info.enabled || (info.flags and (android.content.pm.ApplicationInfo.FLAG_SYSTEM or android.content.pm.ApplicationInfo.FLAG_SUSPENDED)) != 0 || VScreenAccessibilityService.getInstance()==null) fail("APP_BLOCKED")
+                }
                 val g = GroupEvidence.inspect(d)
                 val primary = ctx().getSystemService(android.hardware.display.DisplayManager::class.java)?.getDisplay(0)
                 val unlocked = ctx().getSystemService(android.app.KeyguardManager::class.java)?.let { !it.isKeyguardLocked && !it.isDeviceLocked } == true
@@ -1505,6 +1556,10 @@ object BackgroundOperation {
             val component = VScreenShell.resolveLauncher(pkg) ?: fail("APP_NOT_FOUND")
             if (!component.startsWith("$pkg/") || !component.substringAfter('/').matches(Regex("[A-Za-z0-9_.]+"))) fail("BAD_COMPONENT")
             sample(false)
+            if (workMode) litRouteProblem(pin,pkg)?.let { fail(it) }
+            if (local && (permit == null || SystemClock.elapsedRealtime()-permit.at !in 0L until 120000L || !localPermit.compareAndSet(permit,null))) fail("LOCAL_APP_CONSENT_REQUIRED")
+            verify()
+            searchTicket=null; fieldTicket.set(null); navGrant=null; workLease=null
             litAttempt = d.generation
             sent = true
             val r = VScreenShell.run(arrayOf("am","start","-W","--display",d.displayId.toString(),"-f","0x18000000","-a","android.intent.action.MAIN","-c","android.intent.category.LAUNCHER","-n",component),15000L)
@@ -1514,7 +1569,14 @@ object BackgroundOperation {
             if (sample(true) != target) fail("TARGET_CHANGED")
             out.put("ok",true).put("display_id",d.displayId).put("landing_samples",2)
             // Retain the original verifier and route history, never a node or page.
-            if (fromLitOnly && manual == null && target != null && target > 0 && checked === pin) {
+            if (workMode) {
+                val svc = checkNotNull(VScreenAccessibilityService.getInstance())
+                val t = SearchTicket(pin,pkg,checkNotNull(target),SystemClock.elapsedRealtime()) { sample(true) }
+                val w = Work(t,svc,LitControls(svc,d.displayId,pkg))
+                workLease = w
+                mainHandler.postDelayed({ if (workLease === w) workLease = null },120000L)
+                out.put("mode","work").put("ttl_ms",120000).put("act_suffix","--work ${d.displayId} ${d.generation} --confirmed")
+            } else if (fromLitOnly && manual == null && target != null && target > 0 && checked === pin) {
                 out.litOptions(d, listOf(LitNav.Step.SEARCH))
                 searchTicket = SearchTicket(pin, pkg, target, android.os.SystemClock.elapsedRealtime()) { sample(true) }
             }

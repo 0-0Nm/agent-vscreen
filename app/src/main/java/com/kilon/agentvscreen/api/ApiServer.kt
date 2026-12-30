@@ -362,7 +362,7 @@ class ApiServer(private val ctx: Context) {
         val raw = if (json?.has("session") == true) json.opt("session") as? String
             else r.headers["x-vscreen-session"] ?: r.q("session")
         return com.kilon.agentvscreen.core.DisplayGuard.sessionValid(
-            if (com.kilon.agentvscreen.core.LitNav.explicit(argv) || argv.firstOrNull() in setOf(com.kilon.agentvscreen.core.LitSearchPolicy.VERB, com.kilon.agentvscreen.core.LitSearchQa.VERB)) "lit-launch-test" else argv.firstOrNull(), raw)
+            if (argv.any { it.startsWith("--work") } || com.kilon.agentvscreen.core.LitNav.explicit(argv) || argv.firstOrNull() in setOf(com.kilon.agentvscreen.core.LitSearchPolicy.VERB, com.kilon.agentvscreen.core.LitSearchQa.VERB)) "lit-launch-test" else argv.firstOrNull(), raw)
     }
     fun sessionOf(r: Req, json: JSONObject? = null): String =
         (json?.optString("session")?.takeIf { it.isNotBlank() } ?: r.headers["x-vscreen-session"] ?: r.q("session"))
@@ -405,6 +405,7 @@ class ApiServer(private val ctx: Context) {
             result.optBoolean("may_remain") -> "可能有残留，请人工检查；停止，勿重试。"
             !ok && result.optBoolean("dispatch_attempted") -> "已尝试派发，停止，人工核对结果；勿重试或降级。"
             !ok -> LitAdvice.hint(result.optString("code"))
+            result.optString("mode")=="work" -> if (result.optBoolean("clear_required")) "仅可清空本次原框；见 help work" else "亮屏工作模式，逐步核对，见 help work。接受不等于页面变化。"
             result.optBoolean("restore_available") -> "仅获明确许可后，同会话 30 秒内按 restore_step 一次。"
             (result.optJSONArray("next_steps")?.length() ?: 0) > 0 -> "仅执行已明确授权的一项 next_steps，同会话 30 秒内一次，不串联。"
             else -> "本步结束，勿自行追加动作。见 help lit。"
@@ -413,6 +414,9 @@ class ApiServer(private val ctx: Context) {
     }
 
     fun exec(argv: List<String>, session: String): NativeOffloadResult {
+        if (argv.firstOrNull() in setOf("act","launch") && argv.any { it.startsWith("--work") }) {
+            return litReply(if (argv.first()=="act") BridgeOp.workAction(session,argv) else BridgeOp.workLaunch(session,argv))
+        }
         if (argv.firstOrNull() == "act" && (com.kilon.agentvscreen.core.LitNav.explicit(argv) || (argv.size > 1 && BridgeOp.litAttemptActive()))) {
             val result = BridgeOp.litAct(session, argv).put("fallback_allowed", false)
             return litReply(result)

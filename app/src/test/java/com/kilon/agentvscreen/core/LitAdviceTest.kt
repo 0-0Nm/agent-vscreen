@@ -3,6 +3,20 @@ package com.kilon.agentvscreen.core
 import org.junit.Test
 
 class LitAdviceTest {
+    @Test fun workCommandIsBound() {
+        val a=listOf("act","tap 搜索","--work","41","2","--confirmed")
+        check(LitPolicy.workArgs(a,"act"))
+        check(!LitPolicy.workArgs(a.dropLast(1),"act"))
+        check(!LitPolicy.workArgs(a,"launch"))
+        check(!LitPolicy.workArgs(a.map { if (it=="41") "0" else it },"act"))
+        check(!LitPolicy.workArgs(a.map { if (it.startsWith("tap")) "tap 搜索; type x" else it },"act"))
+    }
+    @Test fun workExpiryAndClearOnly() {
+        check(LitPolicy.workValid(119999L,true,true,"clear"))
+        check(!LitPolicy.workValid(120000L,true,true,"clear"))
+        check(!LitPolicy.workValid(1L,false,false,"tap 搜索"))
+        check(!LitPolicy.workValid(1L,true,true,"tap 搜索"))
+    }
     @Test fun doneReflectsActualState() {
         check(LitAdvice.done(false,false).contains("无副屏"))
         check(LitAdvice.done(true,false).contains("其他会话"))

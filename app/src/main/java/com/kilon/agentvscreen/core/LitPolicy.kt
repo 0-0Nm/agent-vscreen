@@ -5,6 +5,11 @@ internal object LitPolicy {
             val digest = java.security.MessageDigest.getInstance("SHA-256").digest(pkg.toByteArray()).joinToString("") { "%02x".format(it) }
             return digest == "c2a8914ad0dfa7951c7552b659261b3e7bd8d63e4644460f846a7f0944704780"
     }
+    fun workArgs(a: List<String>, verb: String) = a.size == 6 && a[0] == verb && a[2] == "--work" &&
+        a[5] == "--confirmed" && a[1].isNotBlank() && ';' !in a[1] && a[1].none { it.isISOControl() } &&
+        a[3].matches(Regex("[1-9][0-9]{0,8}")) && a[4].matches(Regex("[1-9][0-9]{0,17}"))
+    fun workValid(age: Long, current: Boolean, pending: Boolean, body: String) = age in 0L until 120000L &&
+        current && (!pending || body == "clear")
     fun normalize(a: List<String>): List<String> {
         if (a.size != 6 || a[0] != "launch" || a[2] != "--lit-only") return emptyList()
         return listOf("lit-launch-test", a[1], a[3], a[4], a[5]).filterOrEmpty()
