@@ -201,6 +201,40 @@ class VScreenDisplayService : Binder {
                     val okRemove = on != null && on == expected && removeTask(taskId)
                     out.writeInt(0); out.writeInt(if (okRemove) 1 else 0)
                 }
+                ROUTE_SNAPSHOT -> {
+                    try {
+                        require(data.dataAvail() == 4)
+                        val id = data.readInt()
+                        require(id > 0)
+                        val owner = synchronized(displays) { checkNotNull(displays[id]) }
+                        ownedDisplayInfo(id)
+                        val main = HashSet<Int>(); val side = HashSet<Int>()
+                        var target: Int? = null
+                        for (r in rootTasks(strict = true)) {
+                            check(r.displayId >= 0)
+                            if (r.displayId != 0 && r.displayId != id) continue
+                            check(r.children.isNotEmpty())
+                            val ids = if (r.displayId == 0) main else side
+                            r.children.forEachIndexed { i, child ->
+                                check(child.first >= 0 && ids.add(child.first) && ids.size <= RouteWire.MAX)
+                                if (r.displayId == id && target == null && r.visible && r.type !in 2..5) {
+                                    val name = (if (i == 0) r.top else null) ?: child.second
+                                    if (!name?.substringBefore('/').isNullOrBlank()) target = child.first
+                                }
+                            }
+                        }
+                        // A separate ATM observation, NOT atomic with the ownership sample.
+                        val focus = focusedRoot()?.first ?: -1
+                        check(synchronized(displays) { displays[id] === owner })
+                        out.writeInt(0)
+                        RouteWire.write(id, RouteFacts(main, side, focus, target), out::writeInt)
+                    } catch (_: Throwable) {
+                        // Never forward framework exception messages or a partial frame.
+                        out.setDataSize(0); out.setDataPosition(0)
+                        out.writeInt(1)
+                    }
+                    return true
+                }
                 LIST_TASKS -> {
                     val id = data.readInt()
                     val all = rootTasks()
@@ -543,8 +577,14 @@ class VScreenDisplayService : Binder {
     }
 
     /** Every root task on every display, top first per display (ActivityTaskManager, display-scoped by the system itself). */
-    private fun rootTasks(): List<Root> {
+    private fun rootTasks(strict: Boolean = false): List<Root> {
         val a = atmService()
+        if (strict) {
+            // Resolve the ROM alias before invoking; never retry a failed sample.
+            val query = try { a.javaClass.getMethod("getAllRootTaskInfos") }
+                catch (_: NoSuchMethodException) { a.javaClass.getMethod("getAllStackInfos") }
+            return (query.invoke(a) as List<*>).map { rootOf(checkNotNull(it)) }
+        }
         val list = runCatching { a.javaClass.getMethod("getAllRootTaskInfos").invoke(a) }
             .getOrElse { a.javaClass.getMethod("getAllStackInfos").invoke(a) } as List<*>
         return list.filterNotNull().map { rootOf(it) }
@@ -757,7 +797,8 @@ class VScreenDisplayService : Binder {
         /** A display nobody touched for this long (Minis gone) is released. */
         const val ORPHAN_MS = 20 * 60_000L
         /** Bump when the protocol changes, so Shizuku restarts an old service process. */
-        const val PROTOCOL = 11
+        const val PROTOCOL = 12
+        const val ROUTE_SNAPSHOT = FIRST_CALL_TRANSACTION + 21
         const val GROUP_INFO = FIRST_CALL_TRANSACTION + 20
         /** Shizuku's reserved "destroy user service" transaction. */
         const val DESTROY_CODE = 16777115
@@ -774,7 +815,7 @@ class VScreenDisplayService : Binder {
         fun isRoutedTransaction(code: Int): Boolean = when (code) {
             CREATE, RELEASE, PING, INJECT_KEY, INJECT_DRAG, REMOVE_TASK,
             LIST, SET_SURFACE, TOUCH, ROTATION, POINTER, APS, PARK, MOVE_TASK,
-            LIST_TASKS, FOCUSED, FOCUS_TASK, USER_ACTIVITY, WAKE_UP_WITH_DISPLAY, GROUP_INFO -> true
+            LIST_TASKS, FOCUSED, FOCUS_TASK, USER_ACTIVITY, WAKE_UP_WITH_DISPLAY, GROUP_INFO, ROUTE_SNAPSHOT -> true
             else -> false
         }
 

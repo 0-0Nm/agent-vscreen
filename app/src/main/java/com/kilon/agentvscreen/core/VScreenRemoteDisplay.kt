@@ -12,6 +12,8 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import rikka.shizuku.Shizuku
 
+internal class RouteUnsupported : Exception()
+
 /**
  * [vscreen] App-side client of [VScreenDisplayService]: binds the Shizuku
  * UserService once and asks it to create / release shell-owned virtual
@@ -156,6 +158,27 @@ internal object VScreenRemoteDisplay {
             .getOrNull()?.takeIf { liveBinder() === b }
     }
 
+    /** Pinned live binder only. No bind, retry, or legacy LIST_TASKS fallback. */
+    fun routeSnapshot(b: IBinder, id: Int): RouteFacts? {
+        if (id <= 0 || liveBinder() !== b) return null
+        val data = Parcel.obtain(); val reply = Parcel.obtain()
+        return try {
+            data.writeInterfaceToken(VScreenDisplayService.DESCRIPTOR)
+            data.writeInt(id)
+            if (!b.transact(VScreenDisplayService.ROUTE_SNAPSHOT, data, reply, 0)) throw RouteUnsupported()
+            require(reply.dataAvail() >= 4 && reply.readInt() == 0)
+            val bytes = reply.dataAvail()
+            require(bytes % 4 == 0)
+            RouteWire.read(id, bytes / 4, reply::readInt).also {
+                check(reply.dataAvail() == 0 && liveBinder() === b)
+            }
+        } catch (e: RouteUnsupported) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        } finally { data.recycle(); reply.recycle() }
+    }
+
     fun observeGroups(id: Int): GroupEvidence {
         val b = liveBinder() ?: return GroupEvidence()
         if (id <= 0) return GroupEvidence()
@@ -175,6 +198,11 @@ internal object VScreenRemoteDisplay {
     }
 
     /** (displayId, taskId) that has the system's input focus. */
+    fun focusDisplayIfConnected(): Int? {
+        val b = liveBinder() ?: return null
+        return runCatching { transact(b, VScreenDisplayService.FOCUSED, {}) { it.readInt() } }
+            .getOrNull()?.takeIf { liveBinder() === b }
+    }
     fun focused(): Result<Pair<Int, Int>> = call(VScreenDisplayService.FOCUSED, {}) { it.readInt() to it.readInt() }
 
     fun focusTask(taskId: Int): Result<Boolean> = call(VScreenDisplayService.FOCUS_TASK, { it.writeInt(taskId) }) { it.readInt() != 0 }

@@ -1391,6 +1391,8 @@ object BackgroundOperation {
             VScreenDisplayHealth.PreActionBlock.NONE -> Unit
         }
         if (!isRead) GroupEvidence.requireIsolated(d)
+        val route = if (!isRead && (describe.startsWith("act:") || freshPage)) ScreenBoundary(d, sid) else null
+        route?.check(needTarget = !freshPage)
         if (!strictReadOnly) {
             try {
                 if (isRead) VScreenAwake.ensure(d)?.let { _state.update { st -> st.copy(note = it) } }
@@ -1402,23 +1404,25 @@ object BackgroundOperation {
         }
         if (!strictReadOnly && d.shellOwned) runCatching { VScreenRemoteDisplay.touch(d.displayId) }
         if (!strictReadOnly) runCatching { ensureUpright(d) }.onFailure { AppLogger.warning(TAG, "orientation check failed: ${it.message}") }
-        // v27 IME guard: the system focus (and with it the keyboard) belongs to the user's screen.
-        val focus0 = if (!isRead && !describe.startsWith("接力")) focusedNow() else null
+        // Do not refocus a cached main task: the user may have switched apps.
         _state.update { it.copy(operating = true, action = describe.take(24)) }
         val tStart = SystemClock.elapsedRealtime()
         try {
+            route?.check(needTarget = !freshPage)
             val result = block(d)
+            // Report focus transfer without touching the main display.
+            route?.check()
             // A read, or an action that starts a new page (launch), leaves nothing stale to re-read.
             if ((isRead && !strictReadOnly) || freshPage) { task.rereadRequired = false; task.rereadReason = null }
             logAction(LogEntry(System.currentTimeMillis(), sid, d.generation, describe, true, null, null, null,
                 SystemClock.elapsedRealtime() - tStart, isRead), d.displayId, startedMs)
             return result
         } catch (e: ActionError) {
+            if (route != null) task.rereadRequired = true
             logAction(LogEntry(System.currentTimeMillis(), sid, d.generation, describe, false, e.code, null, e.message?.take(200),
                 SystemClock.elapsedRealtime() - tStart, isRead), d.displayId, startedMs)
             throw e
         } finally {
-            if (focus0 != null) runCatching { guardFocus(focus0, d.displayId) }
             Handler(Looper.getMainLooper()).postDelayed({ _state.update { it.copy(operating = false) } }, 600)
         }
     }
@@ -1431,20 +1435,6 @@ object BackgroundOperation {
     /** Times the guard gave the system focus back to the main screen (status: ime_guard). */
     @Volatile var focusRestores = 0
     @Volatile var focusRestoreFailures = 0
-
-    /** (displayId, taskId) with the system focus, only when the service is already connected. */
-    private fun focusedNow(): Pair<Int, Int>? =
-        if (VScreenRemoteDisplay.isConnected()) VScreenRemoteDisplay.focused().getOrNull()?.takeIf { it.first >= 0 } else null
-
-    /** The action moved the focus from the main screen to [displayId]: hand it back to the task that had it. */
-    private fun guardFocus(before: Pair<Int, Int>, displayId: Int) {
-        if (before.first != 0 || before.second < 0) return
-        val now = focusedNow() ?: return
-        if (now.first != displayId) return
-        val ok = VScreenRemoteDisplay.focusTask(before.second).getOrNull() == true && focusedNow()?.first == 0
-        if (ok) focusRestores++ else focusRestoreFailures++
-        AppLogger.info(TAG, "ime guard: focus moved to display $displayId, restored=$ok")
-    }
 
     private fun waitWhileTakenOver(sessionId: String) {
         // v27: 15 s, not 10 min: a held tool call blocks the whole turn (android-vdisplay answers 423 at once).
