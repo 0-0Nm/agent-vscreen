@@ -1,5 +1,7 @@
 package com.kilon.agentvscreen.api
 
+import com.kilon.agentvscreen.core.LitAdvice
+
 import android.content.Context
 import com.kilon.agentvscreen.cmd.ExportBridge
 import com.kilon.agentvscreen.cmd.NodeContent
@@ -391,10 +393,25 @@ class ApiServer(private val ctx: Context) {
         } finally { relayWaitSlots.release() }
     }
 
+    private fun litReply(result: JSONObject): NativeOffloadResult {
+        val ok = result.optBoolean("ok")
+        result.put("authorization_notice", LitAdvice.notice).put("grants_authorization", false)
+            .put("fallback_allowed", false)
+        val hint = when {
+            result.optBoolean("may_remain") -> "可能有残留，请人工检查；停止，勿重试。"
+            !ok && result.optBoolean("dispatch_attempted") -> "已尝试派发，停止，人工核对结果；勿重试或降级。"
+            !ok -> LitAdvice.hint(result.optString("code"))
+            result.optBoolean("restore_available") -> "仅获明确许可后，同会话 30 秒内按 restore_step 一次。"
+            (result.optJSONArray("next_steps")?.length() ?: 0) > 0 -> "仅执行已明确授权的一项 next_steps，同会话 30 秒内一次，不串联。"
+            else -> "本步结束，勿自行追加动作。见 help lit。"
+        }
+        return NativeOffloadResult(if (ok) 0 else 1, result.put("next_hint", hint).toString())
+    }
+
     fun exec(argv: List<String>, session: String): NativeOffloadResult {
         if (argv.firstOrNull() == "act" && (com.kilon.agentvscreen.core.LitNav.explicit(argv) || (argv.size > 1 && BridgeOp.litAttemptActive()))) {
             val result = BridgeOp.litAct(session, argv).put("fallback_allowed", false)
-            return NativeOffloadResult(if (result.optBoolean("ok")) 0 else 1, result.toString())
+            return litReply(result)
         }
         TaskGuide.lookup(argv)?.let { return NativeOffloadResult(0, it + "\n") }
         if (argv == listOf("help", "all")) return NativeOffloadResult(0, VScreenOffloadHandler.HELP + "\n" + TaskGuide.topics + "\n")
@@ -412,21 +429,23 @@ class ApiServer(private val ctx: Context) {
             JSONObject().put("ok", true).put("data", com.kilon.agentvscreen.cmd.ScopedDump.capabilities()).toString() + "\n")
         if (argv.firstOrNull() == com.kilon.agentvscreen.core.LitSearchQa.VERB) {
             val result = BridgeOp.litSearchField(session, argv)
-            return NativeOffloadResult(if (result.optBoolean("ok")) 0 else 1, result.toString())
+            return litReply(result)
         }
         if (argv.firstOrNull() == com.kilon.agentvscreen.core.LitSearchPolicy.VERB) {
             val result = BridgeOp.litSearchClick(session, argv)
-            return NativeOffloadResult(if (result.optBoolean("ok")) 0 else 1, result.toString())
+            return litReply(result)
         }
         if (argv.firstOrNull() == "lit-launch-test" ||
             (argv.firstOrNull() == "launch" && argv.any { it.startsWith("--lit") })) {
             val args = if (argv.first() == "launch") com.kilon.agentvscreen.core.LitPolicy.normalize(argv) else argv
             val result = BridgeOp.litLaunchTest(session, args, fromLitOnly = argv.first() == "launch")
-            return NativeOffloadResult(if (result.optBoolean("ok")) 0 else 1, result.toString())
+            return litReply(result)
         }
         if (TaskGuide.outsideTurn(argv)) return handler.handle(NativeOffloadRequest(listOf("vscreen")+argv,session))
         if (argv.firstOrNull() in setOf("connection-status", "connect", "reconnect", "display-diagnostics", "screen-preflight")) {
-            fun denied(code:String, stage:String? = null) = NativeOffloadResult(1, JSONObject().put("ok",false).put("code",code).put("stage",stage ?: code).put("next",if (code == "NOT_CONNECTED") "connection-status" else "help preflight")
+            fun denied(code:String, stage:String? = null) = NativeOffloadResult(1, JSONObject()
+                .put("next_hint", if (code == "INVALID_ARGS") "停止，按 help preflight 核对格式。" else LitAdvice.hint(code))
+                .put("authorization_notice", LitAdvice.notice).put("ok",false).put("code",code).put("stage",stage ?: code).put("next",if (code == "NOT_CONNECTED") "connection-status" else "help preflight")
                 .put("app_launched",false).put("fallback_allowed",false).put("runtime_verified",false).toString())
             if (session == "default" || session.isBlank()) return denied("NAMED_SESSION_REQUIRED")
             if (argv.first() != "screen-preflight") {
@@ -434,7 +453,7 @@ class ApiServer(private val ctx: Context) {
                 return try {
                     val info = when (argv.first()) {
                         "connection-status" -> BridgeOp.connectionInfo(session)
-                        "display-diagnostics" -> BridgeOp.checkOnly(session).also { report ->
+                        "display-diagnostics" -> BridgeOp.checkOnly(session, diagnostics = true).also { report ->
                             fun totals(stats: DisplayCallStats): JSONObject {
                                 val t = stats.snapshot()
                                 return JSONObject().put("count", t.count).put("failures", t.failures)
@@ -455,6 +474,8 @@ class ApiServer(private val ctx: Context) {
             val orientation = when { "--portrait" in opts -> false; "--landscape" in opts -> true; else -> null }
             return try {
                 val report = if (opts == listOf("--check-only")) BridgeOp.checkOnly(session) else BridgeOp.preflight(session, orientation)
+                report.put("authorization_notice", LitAdvice.notice).put("grants_authorization", false)
+                    .put("next_hint", "同会话 display-diagnostics 核对实例和显示组；预检不证明 strict 就绪，不自动转 lit。")
                 NativeOffloadResult(0, JSONObject().put("ok",true).put("data",report).toString())
             } catch (e: BridgeOp.ActionError) { denied(e.code, if (e.code in setOf("SERVICE_LIST_FAILED", "STRICT_CREATE_FAILED")) e.message else null) }
             catch (_: Exception) { denied("PREFLIGHT_FAILED") }
@@ -502,7 +523,7 @@ class ApiServer(private val ctx: Context) {
                     ?: json.optString("cmd").takeIf { it.isNotBlank() }?.let { splitCommand(it) } ?: emptyList()
             }
         }
-        if (!validRequestSession(argv, r, json)) return Resp.err(400, "NAMED_SESSION_REQUIRED", "使用独立命名会话，勿截断或替换字符")
+        if (!validRequestSession(argv, r, json)) return Resp.err(400, "NAMED_SESSION_REQUIRED", LitAdvice.session)
         val session = sessionOf(r, json)
         val res = exec(argv, session)
         val shots = if (argv.firstOrNull() in setOf("queue", "design-capture", "design-submit", "design-review", "dump", "node-watch", "node-list", "node-text", "node-export")) emptyList() else ShotStore.refs(res.output)

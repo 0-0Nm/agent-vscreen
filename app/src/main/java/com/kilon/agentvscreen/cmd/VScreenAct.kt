@@ -753,7 +753,10 @@ private fun VScreenOffloadHandler.startKeep(sid: String, d0: VScreenDisplay, spe
 internal fun VScreenOffloadHandler.launchCmd(sid: String?, args: OffloadArgs): NativeOffloadResult {
     val s = sid ?: throw ActionError("NO_SESSION", "没有会话（请求头 X-VScreen-Session）")
     val q = args.positional.joinToString(" ").trim().ifEmpty { throw ActionError("INVALID_ARGS", "launch <应用名或包名>") }
+    if (q.equals("Today", ignoreCase = true)) throw ActionError("AMBIGUOUS_APP", "请用 apps Today 核对准确包名，勿按名称选择；lit 见 help lit。")
     val pkg = VScreenKnowledge.resolveApp(q) ?: throw ActionError("NO_APP", "没找到“$q”：apps $q 看看已安装的应用和包名")
+    if (q != pkg && com.kilon.agentvscreen.core.LitPolicy.matches(pkg))
+        throw ActionError("AMBIGUOUS_APP", "测试兼容项必须明确指定包名；兼容不是授权。")
     if (VScreenStore.ruleFor(pkg) == VScreenStore.Rule.BLOCK) throw ActionError("APP_BLOCKED", "用户禁止后台操作 $pkg（ATVSX › 应用限制），不要绕过")
     val start = System.currentTimeMillis()
     val t0 = SystemClock.elapsedRealtime()

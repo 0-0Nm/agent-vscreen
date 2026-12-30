@@ -1003,7 +1003,61 @@ object BackgroundOperation {
             return connectionInfo(sid).put("snapshot_only",false).put("shell_probe_pass",true).put("created",false).put("app_launched",false)
         } finally { probing.release() }
     }
-    internal fun checkOnly(sid: String): org.json.JSONObject {
+    // Read-only, local PM lookup. No labels, shell resolution, persistent inventory or logging.
+    private fun litCandidate(sid: String, d: VScreenDisplay, pin: Checked?, reason: String): LitAdvice.Proposal {
+        if (pin == null || pin.screen !== d || checked !== pin || pin.sid != sid ||
+            !DisplayGuard.sessionValid("display-diagnostics", sid)) return LitAdvice.Proposal("STALE_SCREEN")
+        if (reason != "CHECK_AT_DISPATCH") return LitAdvice.Proposal(reason)
+        return try {
+            val pm = ctx().packageManager
+            val proposal = LitAdvice.propose(reason, DisplayGuard.capable(d), d.displayId, d.generation, {
+                LitAdvice.installedMatches(pm.getInstalledApplications(0).asSequence().map { it.packageName })
+            }) { pkg ->
+                val info = pm.getApplicationInfo(pkg, 0)
+                val intent = android.content.Intent(android.content.Intent.ACTION_MAIN)
+                    .addCategory(android.content.Intent.CATEGORY_LAUNCHER).setPackage(pkg)
+                when {
+                    info.packageName != pkg || !LitPolicy.matches(pkg) ||
+                        (info.flags and android.content.pm.ApplicationInfo.FLAG_INSTALLED) == 0 -> "TARGET_UNKNOWN"
+                    !info.enabled || (info.flags and android.content.pm.ApplicationInfo.FLAG_SUSPENDED) != 0 -> "TARGET_DISABLED"
+                    pkg == ctx().packageName || VScreenShell.isProtected(pkg) ||
+                        VScreenStore.ruleFor(pkg) in setOf(VScreenStore.Rule.BLOCK, VScreenStore.Rule.READONLY) -> "APP_BLOCKED"
+                    pm.queryIntentActivities(intent, 0).none {
+                        val a = it.activityInfo
+                        a != null && a.packageName == pkg && a.enabled && a.exported && a.permission.isNullOrEmpty()
+                    } -> "NO_LAUNCHER"
+                    else -> litRouteProblem(pin, pkg)
+                }
+            }
+            if (proposal.command == null) return proposal
+            val s = _state.value
+            if (checked !== pin || s.operating || s.userStopped || s.takeoverSessionId != null ||
+                sid == MANUAL_DISPLAY_OWNER || manuallyOpened() || inspectorViewing() || holds > 0 ||
+                relay.reserved() != null || relay.count() > 0 || s.privilege != Privilege.READY ||
+                s.needsExplicitReconnect || litAttempt == d.generation) return LitAdvice.Proposal("STATE_CHANGED")
+            val g = GroupEvidence.inspect(d)
+            val env = litEnvironment()
+            val now = LitPolicy.reason(true, false, g.group, g.main, env.optBoolean("primary_on"),
+                VScreenAwake.stateOf(d) == android.view.Display.STATE_ON, env.optBoolean("device_unlocked"),
+                env.optBoolean("developer_log_enabled"), VScreenAccessibilityService.getInstance() != null)
+            if (now == reason) proposal else LitAdvice.Proposal(now)
+        } catch (_: Exception) { LitAdvice.Proposal("CANDIDATE_CHECK_UNKNOWN") }
+    }
+
+    private fun litRouteProblem(pin: Checked, pkg: String): String? {
+        val main = VScreenRemoteDisplay.listTasksIfConnected(0) ?: return "MAIN_UNKNOWN"
+        if (main.any { it.pkg.isNullOrBlank() }) return "MAIN_UNKNOWN"
+        if (main.any { it.pkg == pkg || it.component?.substringBefore('/') == pkg }) return "TARGET_ON_MAIN"
+        val facts = VScreenRemoteDisplay.routeSnapshot(pin.remote, pin.screen.displayId) ?: return "ROUTE_UNKNOWN"
+        facts.problem(needTarget = false)?.let { return it }
+        if (facts.side.isNotEmpty()) return "DISPLAY_NOT_EMPTY"
+        if (main.map { it.taskId }.toSet() != facts.main) return "ROUTE_CHANGED"
+        if (VScreenRemoteDisplay.focusDisplayIfConnected() != 0) return "FOCUS_UNKNOWN"
+        return null
+    }
+
+    internal fun checkOnly(sid: String, diagnostics: Boolean = false): org.json.JSONObject {
+        val original = checked
         val s = _state.value
         if (s.displayId == null) throw ActionError("NO_DISPLAY", "没有副屏，未创建")
         if (s.ownerSessionId != sid || s.userStopped || s.takeoverSessionId != null || s.operating)
@@ -1020,8 +1074,20 @@ object BackgroundOperation {
             report.optInt("main_display_group",-1), env.optBoolean("primary_on"),sideOn==true,
             env.optBoolean("device_unlocked"),env.optBoolean("developer_log_enabled"),VScreenAccessibilityService.getInstance()!=null)
         env.put("reason",reason).put("scope","Today search QA only").put("fallback_allowed",false)
-        if (reason == "CHECK_AT_DISPATCH") env.put("launch_template","launch <package> --lit-only ${d.displayId} ${d.generation} --confirmed")
-        if (checkedScreen(sid, diagnostic = true) !== d) throw ActionError("STALE_SCREEN", "实例变化")
+        val advice = if (diagnostics) litCandidate(sid, d, original, reason) else null
+        if (checkedScreen(sid, diagnostic = true) !== d || checked !== original || _state.value.operating)
+            throw ActionError("STALE_SCREEN", "实例变化")
+        env.put("authorization_notice", LitAdvice.notice).put("grants_authorization", false)
+        if (advice != null) {
+            env.put("candidate_reason", advice.reason).put("next_hint", LitAdvice.hint(advice.reason))
+            advice.command?.let {
+                if (litAttempt == d.generation) throw ActionError("STALE_OR_USED", LitAdvice.stale)
+                env.put("requires_new_consent", true).put("launch_candidate", it).put("launch_template", "launch <package> --lit-only ${d.displayId} ${d.generation} --confirmed")
+            }
+        } else if (reason == "CHECK_AT_DISPATCH") {
+            env.put("launch_template", "launch <package> --lit-only ${d.displayId} ${d.generation} --confirmed")
+                .put("next_hint", "同会话 display-diagnostics；模板不是可执行候选。")
+        } else env.put("next_hint", LitAdvice.hint(reason))
         return report.put("lit_environment",env).put("check_only",true).put("created",false).put("empty",empty)
             .put("instance_match",true).put("service_connected",true).put("service_tasks_api",true)
     }
@@ -1374,7 +1440,7 @@ object BackgroundOperation {
                     s.privilege != Privilege.READY || s.needsExplicitReconnect || holds > 0 ||
                     relay.reserved() != null || relay.count() > 0 ||
                     !com.kilon.agentvscreen.host.DevilLog.isEnabled()) fail("TEST_UNAVAILABLE")
-                if (pkg == ctx().packageName || VScreenShell.isProtected(pkg) || VScreenStore.ruleFor(pkg) == VScreenStore.Rule.BLOCK) fail("APP_BLOCKED")
+                if (pkg == ctx().packageName || VScreenShell.isProtected(pkg) || VScreenStore.ruleFor(pkg) in setOf(VScreenStore.Rule.BLOCK, VScreenStore.Rule.READONLY)) fail("APP_BLOCKED")
                 val g = GroupEvidence.inspect(d)
                 val primary = ctx().getSystemService(android.hardware.display.DisplayManager::class.java)?.getDisplay(0)
                 val unlocked = ctx().getSystemService(android.app.KeyguardManager::class.java)?.let { !it.isKeyguardLocked && !it.isDeviceLocked } == true

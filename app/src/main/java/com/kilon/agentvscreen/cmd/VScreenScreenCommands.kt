@@ -373,8 +373,14 @@ internal fun VScreenOffloadHandler.apps(args: OffloadArgs): NativeOffloadResult 
         .filter { filter == null || it.first.lowercase().contains(filter) || it.second.lowercase().contains(filter) }
         .sortedBy { it.first }
         .take(200)
-        .forEach { (label, pkg) -> arr.put(JSONObject().put("name", label).put("package", pkg)) }
-    return ok(args, JSONObject().put("apps", arr))
+        .forEach { (label, pkg) ->
+            val compatible = com.kilon.agentvscreen.core.LitPolicy.matches(pkg)
+            arr.put(JSONObject().put("name", label).put("package", pkg)
+                .put("lit_compatible", compatible).put("lit_label", com.kilon.agentvscreen.core.LitAdvice.label(compatible)))
+        }
+    return ok(args, JSONObject().put("apps", arr)
+        .put("authorization_notice", com.kilon.agentvscreen.core.LitAdvice.notice)
+        .put("next_hint", "同名勿自动选择；核对准确包名。lit 见 help lit；勿共享应用列表或日志。"))
 }
 
 /** Which mechanism each capability is using right now, for `status`. */

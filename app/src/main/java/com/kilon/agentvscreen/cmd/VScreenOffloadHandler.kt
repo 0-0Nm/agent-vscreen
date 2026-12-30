@@ -1,5 +1,7 @@
 package com.kilon.agentvscreen.cmd
 
+import com.kilon.agentvscreen.core.LitAdvice
+
 import android.content.Context
 import com.kilon.agentvscreen.host.AppLogger
 import com.kilon.agentvscreen.cmd.NativeOffloadResult
@@ -30,7 +32,8 @@ class VScreenOffloadHandler(internal val context: Context) : NativeOffloadHandle
         internal const val SHOT_DIR = "vscreen"
 
         const val QUICK_HELP = """vscreen — ATVSX：在看不见的副屏里操作应用，不占用户主屏（完整说明：help all；单条：help act）
-  launch 应用名            需同会话先 screen-preflight；打开应用，返回四段（做了什么 / 这段时间 / 现在 / 注意）
+  ${LitAdvice.guide}
+  launch 应用名            需同会话获准先 screen-preflight；打开应用，返回四段（做了什么 / 这段时间 / 现在 / 注意）
   act "步骤; 步骤; …"      做一段操作，返回四段；act 不带步骤 = 看一眼
         步骤：tap 目标 | press 目标 | swipe x1 y1 x2 y2 | drag x1 y1 x2 y2 … | scroll down | type 文字 | key back | wait 条件 | use 段名
         目标：x y | #N（【现在】列表的编号）| 画面上的字；动作后可加 until 条件（text:字 gone:字 change still color:x,y=#RRGGBB app:名）
@@ -65,7 +68,7 @@ class VScreenOffloadHandler(internal val context: Context) : NativeOffloadHandle
 
 命令：
   launch <应用名|包名> [--landscape|--portrait] [--restart]
-        AI 启动前必须 screen-preflight；预检不启动应用，先核对同一实例。
+        strict 启动前必须获准 screen-preflight 并核对独立显示组；预检不启动应用，先核对同一实例。
         打开应用（找不到就 apps 关键词）。副屏方向按应用声明的方向建；被系统缩放会自动处理。
         返回四段；【做了什么】里还会列出你以前给这个应用记的 note、存的段、暂停/继续步骤。
         --restart 冷启动；--landscape / --portrait 指定副屏方向
@@ -135,7 +138,7 @@ class VScreenOffloadHandler(internal val context: Context) : NativeOffloadHandle
   status
         后台操作是否可用、副屏、权限、应用限制、正在盯守的条件
   apps [关键词]
-        已安装应用和包名
+        可见桌面应用和包名。${LitAdvice.guide} 详见 help lit。
   spots [x1,y1,x2,y2] [--color #RRGGBB]
         本地按颜色找色块（不调模型），列出中心坐标和标注图
   zoom x1,y1,x2,y2 [--scale 倍数]
@@ -152,7 +155,8 @@ class VScreenOffloadHandler(internal val context: Context) : NativeOffloadHandle
         只需检测连接时优先使用独立 connect，而非 fix auto。
         修复 status 里列出的问题（会改系统设置或在主屏打开设置页：先征得用户同意）
 
-用户接管或重启之后：下一次 launch 或 act 返回的【现在】就算重新看过画面，不需要别的命令（没有 resume）。
+lit 例外：${LitAdvice.stale}
+普通模式用户交还或重启之后：下一次 launch 或 act 返回的【现在】就算重新看过画面，不需要别的命令（没有 resume）。
 用户在悬浮窗上点“停止”时，只有用户能交还；关掉悬浮窗只是释放副屏，之后重新 screen-preflight。
 命令行的完整输出也存在 VSCREEN_SHOT_DIR 下的 last.txt（默认 TMPDIR/vscreen-shots/last.txt），输出太长或重定向出问题时读这个文件。
 

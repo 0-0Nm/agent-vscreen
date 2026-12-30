@@ -1,5 +1,7 @@
 package com.kilon.agentvscreen.api
 
+import com.kilon.agentvscreen.core.LitAdvice
+
 import android.util.Base64
 import com.kilon.agentvscreen.BuildConfig
 import com.kilon.agentvscreen.cmd.ShotStore
@@ -64,7 +66,7 @@ internal object Mcp {
                 val cmd = a.optString("command").trim()
                 val argv = ApiServer.splitCommand(cmd)
                 if (!server.validRequestSession(argv, r, a)) return result(id, JSONObject()
-                    .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", "NAMED_SESSION_REQUIRED: use 1..64 characters A-Z a-z 0-9 _ . : -")))
+                    .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", "NAMED_SESSION_REQUIRED: " + LitAdvice.session)))
                     .put("isError", true))
                 val session = server.sessionOf(r, a)
                 if (argv.firstOrNull() == "render" || argv == listOf("help", "render")) {
