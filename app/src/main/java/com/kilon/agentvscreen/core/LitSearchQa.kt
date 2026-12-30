@@ -1,6 +1,6 @@
 package com.kilon.agentvscreen.core
 
-/** No user-supplied payload, retry, or cleanup on an unverified field. */
+/** No user-supplied payload, action replay, or cleanup on an unverified field. */
 internal object LitSearchQa {
     const val VERB = "lit-search-field-test"
     const val MARK = "qzvxkptn"
@@ -27,6 +27,14 @@ internal object LitSearchQa {
         return false
     }
 
+    enum class Gap { MISSING_CHILD, ROOT_REFRESH, FIELD_REFRESH }
+    class Incomplete(val gap: Gap) : IllegalStateException()
+    class Conflict : IllegalStateException()
+    fun requireIdentity(matches: Boolean) { if (!matches) throw Conflict() }
+    fun uninterrupted() {
+        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+    }
+
     enum class Phase { PRECHECK, WRITE_ATTEMPT, WRITE_CONFIRM, CLEAR_ATTEMPT, CLEAR_CONFIRM, DONE }
     class Trial(private val now: () -> Long, private val pause: (Long) -> Unit) {
         var phase = Phase.PRECHECK
@@ -39,13 +47,30 @@ internal object LitSearchQa {
             private set
         var timedOut = false
             private set
+        var clearReads = 0
+            private set
+        var incompleteReads = 0
+            private set
+        var lastGap: Gap? = null
+            private set
         private var used = false
 
         private fun await(marked: Boolean, verify: (Boolean) -> Boolean) {
             val start = now()
             for (index in 0 until 6) {
                 if (now() - start !in 0L until 1500L) break
-                val ready = verify(marked)
+                uninterrupted()
+                if (!marked) clearReads++
+                val ready = try {
+                    verify(marked)
+                } catch (gap: Incomplete) {
+                    // Share the old-value budget. Never catch a dispatch or a guard failure.
+                    if (marked || phase != Phase.CLEAR_CONFIRM) throw gap
+                    incompleteReads++
+                    lastGap = gap.gap
+                    false
+                }
+                uninterrupted()
                 val elapsed = now() - start
                 if (elapsed !in 0L until 1500L) break
                 if (ready) return
@@ -59,13 +84,16 @@ internal object LitSearchQa {
         fun run(verify: (Boolean) -> Boolean, writeMark: () -> Boolean, clear: () -> Boolean) {
             check(!used)
             used = true
+            uninterrupted()
             check(verify(false))
+            uninterrupted()
             phase = Phase.WRITE_ATTEMPT
             attempted = true
             check(writeMark())
             phase = Phase.WRITE_CONFIRM
             await(true, verify)
             writeConfirmed = true
+            uninterrupted()
             phase = Phase.CLEAR_ATTEMPT
             clearAttempted = true
             check(clear())

@@ -398,6 +398,10 @@ class ApiServer(private val ctx: Context) {
         result.put("authorization_notice", LitAdvice.notice).put("grants_authorization", false)
             .put("fallback_allowed", false)
         val hint = when {
+            !ok && result.optBoolean("clear_attempted") ->
+                "已尝试清空，未能确认原框为空；画面为空也不算通过。停止，请人工核对，勿重写、重清、关闭或降级。"
+            !ok && result.optBoolean("write_attempted") ->
+                "已尝试写入，尚未尝试清空。停止，请人工检查残留，勿重试或自动补清。"
             result.optBoolean("may_remain") -> "可能有残留，请人工检查；停止，勿重试。"
             !ok && result.optBoolean("dispatch_attempted") -> "已尝试派发，停止，人工核对结果；勿重试或降级。"
             !ok -> LitAdvice.hint(result.optString("code"))

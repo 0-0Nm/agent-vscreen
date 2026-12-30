@@ -12,19 +12,42 @@ internal class LitSearchWindow(private val service: VScreenAccessibilityService,
     private fun matches(n: Node) = LitSearchPolicy.matches(n.isVisibleToUser, n.text) ||
         LitSearchPolicy.matches(n.isVisibleToUser, n.contentDescription)
     private var windowId = -1
+    // Scoped to the same window reader; never rebind when a partial walk is discarded.
+    private var clearPin: Node? = null
+    private var emptySeen = false
+    fun pinClear(n: Node) {
+        LitSearchQa.requireIdentity(identity != null && belongs(n) && (clearPin == null || clearPin == n))
+        clearPin = n
+    }
+    // Refresh a copy of the pinned witness, never a replacement field or a dispatch target.
+    @Suppress("DEPRECATION")
+    fun checkClearWitness() {
+        stage = "WINDOW"
+        window()
+        stage = "FIELD_IDENTITY"
+        val pin = checkNotNull(clearPin)
+        val copy = checkNotNull(Node.obtain(pin))
+        try {
+            if (!copy.refresh()) throw LitSearchQa.Incomplete(LitSearchQa.Gap.FIELD_REFRESH)
+            LitSearchQa.requireIdentity(copy == pin)
+            checkPinned(copy, pin)
+        } finally { copy.recycle() }
+    }
     private fun window(): Window {
+        LitSearchQa.uninterrupted()
         check(display > 0 && VScreenAccessibilityService.getInstance() === service)
-        val w = checkNotNull(service.windowsOnAllDisplays.get(display)?.singleOrNull())
-        check(w.type == Window.TYPE_APPLICATION && w.id >= 0 && (windowId == -1 || windowId == w.id))
-        if (android.os.Build.VERSION.SDK_INT >= 33) check(w.displayId == display)
+        val w = service.windowsOnAllDisplays.get(display)?.singleOrNull() ?: throw LitSearchQa.Conflict()
+        LitSearchQa.requireIdentity(w.type == Window.TYPE_APPLICATION && w.id >= 0 && (windowId == -1 || windowId == w.id))
+        if (android.os.Build.VERSION.SDK_INT >= 33) LitSearchQa.requireIdentity(w.displayId == display)
         windowId = w.id
         return w
     }
     private fun belongs(n: Node) = n.windowId == windowId && n.packageName?.toString() == pkg
     fun find(): Node = unique(::matches)
 
-    fun field(): Node = unique { it.isEditable || it.className?.toString() == "android.widget.EditText" ||
-        it.actionList.any { a -> a.id == Node.ACTION_SET_TEXT } }
+    fun field(): Node = unique(::isField)
+    private fun isField(it: Node) = it.isEditable || it.className?.toString() == "android.widget.EditText" ||
+        it.actionList.any { a -> a.id == Node.ACTION_SET_TEXT }
 
     private data class Identity(val id: String?, val hint: String?, val input: Int)
     private var identity: Identity? = null
@@ -34,7 +57,44 @@ internal class LitSearchWindow(private val service: VScreenAccessibilityService,
         stage = "WINDOW"
         window()
         stage = "FIELD_TYPE"
-        check(n.refresh() && belongs(n) && n.isVisibleToUser && n.isEnabled && n.isEditable && n.isFocused &&
+        LitSearchQa.requireIdentity(belongs(n) && (clearPin == null || clearPin == n))
+        if (!n.refresh()) throw LitSearchQa.Incomplete(LitSearchQa.Gap.FIELD_REFRESH)
+        val direct = checkShape(n)
+        val hint = n.hintText?.toString()
+        val now = Identity(n.viewIdResourceName, hint, n.inputType)
+        LitSearchQa.requireIdentity(identity == null || identity == now)
+        val ready = readValue(n, marked)
+        if (!direct) {
+            val labels = mutableSetOf<String>()
+            unique { node ->
+                if (node.isVisibleToUser) for (text in listOf(node.text,node.contentDescription)) {
+                    val v = text?.toString()
+                    if (v != null && v in setOf("文件","链接","图片","关闭","搜索")) labels.add(v)
+                }
+                node == n
+            }
+            check(labels.containsAll(listOf("文件","链接","图片","关闭")))
+            check(identity != null || "搜索" in labels || hint == "搜索")
+        }
+        identity = now
+        stage = "FIELD_VALUE"
+        return ready
+    }
+
+    private fun readValue(n: Node, marked: Boolean): Boolean {
+        stage = "FIELD_VALUE"
+        val ready = LitSearchQa.echo(marked, n.isShowingHintText, n.hintText?.toString(), n.text?.toString().orEmpty())
+        if (clearPin != null) {
+            check(!marked && (!emptySeen || ready))
+            if (ready) emptySeen = true
+        }
+        return ready
+    }
+
+    private fun checkShape(n: Node): Boolean {
+        stage = "FIELD_TYPE"
+        LitSearchQa.requireIdentity(belongs(n))
+        check(n.isVisibleToUser && n.isEnabled && n.isEditable && n.isFocused &&
             !n.isPassword && !n.isMultiLine && n.className?.toString() == "android.widget.EditText" &&
             n.actionList.any { it.id == Node.ACTION_SET_TEXT })
         val hint = n.hintText?.toString()
@@ -48,37 +108,50 @@ internal class LitSearchWindow(private val service: VScreenAccessibilityService,
             check(hint.isNullOrBlank() || hint == "搜索")
             check(desc.isNullOrBlank() || desc == "搜索")
             check(id.isNullOrEmpty() || id.substringAfterLast('/') in setOf("search", "search_input", "search_src_text", "et_search", "search_edit_text"))
-            val labels = mutableSetOf<String>()
-            unique { node ->
-                if (node.isVisibleToUser) for (text in listOf(node.text,node.contentDescription)) {
-                    val v = text?.toString()
-                    if (v != null && v in setOf("文件","链接","图片","关闭","搜索")) labels.add(v)
-                }
-                node == n
-            }
-            check(labels.containsAll(listOf("文件","链接","图片","关闭")))
-            check(identity != null || "搜索" in labels || hint == "搜索")
         }
-        val now = Identity(id, hint, n.inputType)
-        check(identity == null || identity == now)
-        identity = now
-        stage = "FIELD_VALUE"
-        return LitSearchQa.echo(marked, n.isShowingHintText, hint, n.text?.toString().orEmpty())
+        return direct
+    }
+
+    // Reject contradictory evidence even if a later sibling is missing.
+    private fun checkPinned(n: Node, pin: Node) {
+        if (n != pin && !isField(n)) return
+        stage = "FIELD_IDENTITY"
+        LitSearchQa.requireIdentity(n == pin && identity == Identity(n.viewIdResourceName, n.hintText?.toString(), n.inputType))
+        checkShape(n)
+        readValue(n, false)
+        stage = "TREE"
     }
 
     private fun unique(predicate: (Node) -> Boolean): Node {
         stage = "WINDOW"
         val root = checkNotNull(window().root)
         stage = "TREE"
-        check(root.refresh() && belongs(root))
+        clearPin?.let { pin ->
+            LitSearchQa.requireIdentity(belongs(root))
+            checkPinned(root, pin)
+        }
+        if (!root.refresh()) throw LitSearchQa.Incomplete(LitSearchQa.Gap.ROOT_REFRESH)
         val hits = LitSearchPolicy.Unique<Node>()
+        var sawPin = false
         var budget = 1024
         fun visit(n: Node, depth: Int) {
-            check(depth <= 48 && --budget >= 0 && belongs(n))
+            LitSearchQa.uninterrupted()
+            check(depth <= 48 && --budget >= 0)
+            LitSearchQa.requireIdentity(belongs(n))
+            clearPin?.let { pin ->
+                if (n == pin) {
+                    LitSearchQa.requireIdentity(!sawPin)
+                    sawPin = true
+                }
+                checkPinned(n, pin)
+            }
             if (predicate(n)) hits.record(n)
             val size = n.childCount
             check(size in 0..budget)
-            for (i in 0 until size) visit(checkNotNull(n.getChild(i)), depth + 1)
+            for (i in 0 until size) {
+                val child = n.getChild(i) ?: throw LitSearchQa.Incomplete(LitSearchQa.Gap.MISSING_CHILD)
+                visit(child, depth + 1)
+            }
             check(n.childCount == size)
         }
         visit(root, 0)

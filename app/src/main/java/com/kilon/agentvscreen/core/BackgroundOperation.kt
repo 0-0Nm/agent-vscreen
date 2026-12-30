@@ -1147,6 +1147,8 @@ object BackgroundOperation {
             .put("dispatch_attempted", trial.attempted).put("may_remain", trial.attempted && !ok)
             .put("phase", trial.phase.name).put("write_attempted", trial.attempted)
             .put("write_confirmed", trial.writeConfirmed).put("clear_attempted", trial.clearAttempted)
+            .put("clear_reads", trial.clearReads).put("incomplete_reads", trial.incompleteReads)
+            .put("last_gap", trial.lastGap?.name ?: "NONE").put("timed_out", trial.timedOut)
             .put("clear_confirmed", trial.phase == LitSearchQa.Phase.DONE)
         return try {
             val service = checkNotNull(grant.source.get())
@@ -1154,7 +1156,13 @@ object BackgroundOperation {
             val scope = LitSearchWindow(service, d.displayId, t.pkg)
             var original: android.view.accessibility.AccessibilityNodeInfo? = null
             lateinit var current: android.view.accessibility.AccessibilityNodeInfo
-            fun fresh() = searchFresh(t, sid, service, t.task, grant.at)
+            fun fresh() {
+                LitSearchQa.uninterrupted()
+                check(DisplayGuard.sessionValid("lit-launch-test", sid) && litAttempt == d.generation)
+                check(LitPolicy.matches(t.pkg) && VScreenStore.ruleFor(t.pkg) !in
+                    setOf(VScreenStore.Rule.BLOCK, VScreenStore.Rule.READONLY))
+                searchFresh(t, sid, service, t.task, grant.at)
+            }
             fun sample() {
                 fieldStage = "ROUTE"
                 fresh()
@@ -1166,13 +1174,12 @@ object BackgroundOperation {
                 fieldStage = "SESSION"
                 fresh()
             }
-            fun verify(marked: Boolean): Boolean {
-                sample()
+            fun readField(marked: Boolean): Boolean {
                 repeat(2) { pass ->
                     val n = try { scope.field() } finally { fieldStage = scope.stage }
                     fieldStage = "FIELD_IDENTITY"
                     if (original == null) original = n
-                    check(original == n)
+                    LitSearchQa.requireIdentity(original == n)
                     val ready = try { scope.fieldEcho(n, marked) } finally { fieldStage = scope.stage }
                     // Once observed, a regression is not an asynchronous old value.
                     if (!ready) {
@@ -1188,19 +1195,54 @@ object BackgroundOperation {
                 guard()
                 return true
             }
+            fun verify(marked: Boolean): Boolean {
+                sample()
+                guard()
+                if (trial.phase != LitSearchQa.Phase.CLEAR_CONFIRM) return readField(marked)
+                check(!marked)
+                scope.pinClear(checkNotNull(original))
+                try {
+                    return readField(false)
+                } catch (gap: LitSearchQa.Incomplete) {
+                    // A gap is not evidence of an empty field. Recheck guards before waiting.
+                    val gapStage = fieldStage
+                    sample()
+                    guard()
+                    try {
+                        try { scope.checkClearWitness() } finally { fieldStage = scope.stage }
+                    } catch (_: LitSearchQa.Incomplete) {
+                        // Witness refresh can also be stale. Keep the original gap; no nested retry.
+                    }
+                    guard()
+                    fieldStage = gapStage
+                    throw gap
+                }
+            }
             fun change(mark: Boolean): Boolean {
                 fieldStage = "SET_TEXT"
                 val bundle = android.os.Bundle().apply {
                     putCharSequence(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
                         if (mark) LitSearchQa.MARK else "")
                 }
+                LitSearchQa.uninterrupted()
                 return current.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT, bundle)
             }
             trial.run(::verify, { change(true) }, { change(false) })
             navGrant = NavGrant(FieldTicket(t, android.os.SystemClock.elapsedRealtime(), service), LitNav.Step.CLOSE)
             result(true, "CLEARED_VERIFIED").litOptions(d, listOf(LitNav.Step.CLOSE))
-        } catch (_: Exception) {
-            result(false, if (trial.attempted) "FIELD_UNCONFIRMED" else "CHECK_FAILED").put("stage", if (trial.timedOut) "ECHO_TIMEOUT" else fieldStage)
+        } catch (failure: Exception) {
+            if (failure is InterruptedException) Thread.currentThread().interrupt()
+            val reason = when {
+                Thread.currentThread().isInterrupted -> "INTERRUPTED"
+                trial.timedOut -> "ECHO_TIMEOUT"
+                failure is LitSearchQa.Conflict -> "IDENTITY_CONFLICT"
+                failure is LitSearchQa.Incomplete -> failure.gap.name
+                fieldStage == "FIELD_VALUE" -> "VALUE_UNCONFIRMED"
+                else -> "CHECK_FAILED"
+            }
+            result(false, if (trial.attempted) "FIELD_UNCONFIRMED" else "CHECK_FAILED")
+                .put("stage", if (trial.timedOut) "ECHO_TIMEOUT" else fieldStage)
+                .put("last_stage", fieldStage).put("reason", reason)
         }
     }
 

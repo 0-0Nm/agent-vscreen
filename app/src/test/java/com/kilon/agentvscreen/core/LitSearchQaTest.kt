@@ -104,4 +104,77 @@ class LitSearchQaTest {
             check(clears == 0 && !trial.clearAttempted && !trial.writeConfirmed)
         }
     }
+
+    @Test fun clearGapsShareBudgetAndNeverReplayActions() {
+        for (mode in listOf("recover", "exhaust", "late", "conflict", "foreign", "guard", "exception", "interrupt")) {
+            var time = 0L
+            var writes = 0
+            var clears = 0
+            var reads = 0
+            val trial = LitSearchQa.Trial({ time }, { time += it })
+            fun execute() = runCatching {
+                trial.run({ marked ->
+                    if (clears == 0) true else {
+                        check(!marked)
+                        reads++
+                        if (reads == 1) throw LitSearchQa.Incomplete(LitSearchQa.Gap.MISSING_CHILD)
+                        when (mode) {
+                            "conflict" -> throw LitSearchQa.Conflict()
+                            "foreign" -> LitSearchQa.echo(false, false, null, "other")
+                            "guard" -> error("stopped")
+                            "exception" -> throw IllegalArgumentException("MISSING_CHILD")
+                            "interrupt" -> throw InterruptedException()
+                            "late" -> { time = 1500L; true }
+                            else -> when (reads) {
+                                2 -> throw LitSearchQa.Incomplete(LitSearchQa.Gap.ROOT_REFRESH)
+                                3 -> throw LitSearchQa.Incomplete(LitSearchQa.Gap.FIELD_REFRESH)
+                                else -> mode == "recover"
+                            }
+                        }
+                    }
+                }, { writes++; true }, { clears++; true })
+            }
+            check(execute().isSuccess == (mode == "recover"))
+            check(execute().isFailure && writes == 1 && clears == 1)
+            check(trial.timedOut == (mode in listOf("late", "exhaust")))
+            check(reads == when (mode) { "recover" -> 4; "exhaust" -> 6; else -> 2 })
+            check(reads == trial.clearReads && trial.incompleteReads == if (reads >= 4) 3 else 1)
+            check(trial.lastGap == if (reads >= 4) LitSearchQa.Gap.FIELD_REFRESH else LitSearchQa.Gap.MISSING_CHILD)
+        }
+    }
+
+    @Test fun noGapRecoveryBeforeClearAcceptance() {
+        for (stop in listOf("pre", "write", "echo", "clear")) {
+            var writes = 0
+            var clears = 0
+            var waits = 0
+            val trial = LitSearchQa.Trial({ 0L }, { waits++ })
+            fun step(name: String): Boolean {
+                if (name == stop) throw LitSearchQa.Incomplete(LitSearchQa.Gap.MISSING_CHILD)
+                return true
+            }
+            val failure = runCatching {
+                trial.run({ step(if (it) "echo" else "pre") },
+                    { writes++; step("write") }, { clears++; step("clear") })
+            }.exceptionOrNull()
+            check(failure is LitSearchQa.Incomplete && waits == 0 && trial.clearReads == 0)
+            check(writes == (if (stop == "pre") 0 else 1) && clears == (if (stop == "clear") 1 else 0))
+        }
+    }
+
+    @Test fun interruptedWaitCannotReadAgain() {
+        val trial = LitSearchQa.Trial({ 0L }, { Thread.currentThread().interrupt() })
+        var writes = 0
+        var clears = 0
+        try {
+            val failure = runCatching {
+                trial.run({
+                    if (clears > 0) throw LitSearchQa.Incomplete(LitSearchQa.Gap.ROOT_REFRESH)
+                    true
+                }, { writes++; true }, { clears++; true })
+            }.exceptionOrNull()
+            check(failure is InterruptedException && Thread.currentThread().isInterrupted)
+            check(writes == 1 && clears == 1 && trial.clearReads == 1 && !trial.timedOut)
+        } finally { Thread.interrupted() }
+    }
 }
