@@ -404,14 +404,18 @@ class ApiServer(private val ctx: Context) {
         if (argv == listOf("capabilities")) return NativeOffloadResult(0,
             JSONObject().put("ok", true).put("data", com.kilon.agentvscreen.cmd.ScopedDump.capabilities()).toString() + "\n")
         if (argv.firstOrNull()=="status") return handler.handle(NativeOffloadRequest(listOf("vscreen")+argv,session))
-        if (argv.firstOrNull() in setOf("connection-status", "connect", "reconnect", "screen-preflight")) {
+        if (argv.firstOrNull() in setOf("connection-status", "connect", "reconnect", "display-diagnostics", "screen-preflight")) {
             fun denied(code:String, stage:String? = null) = NativeOffloadResult(1, JSONObject().put("ok",false).put("code",code).put("stage",stage ?: code).put("next",if (code == "NOT_CONNECTED") "connection-status" else "help preflight")
                 .put("app_launched",false).put("fallback_allowed",false).put("runtime_verified",false).toString())
             if (session == "default" || session.isBlank()) return denied("NAMED_SESSION_REQUIRED")
             if (argv.first() != "screen-preflight") {
                 if (argv.size != 1) return denied("INVALID_ARGS")
                 return try {
-                    val info = if (argv.first() == "connection-status") BridgeOp.connectionInfo(session) else BridgeOp.connectOnly(session)
+                    val info = when (argv.first()) {
+                        "connection-status" -> BridgeOp.connectionInfo(session)
+                        "display-diagnostics" -> BridgeOp.checkOnly(session)
+                        else -> BridgeOp.connectOnly(session)
+                    }
                     NativeOffloadResult(0, JSONObject().put("ok",true).put("data",info).toString())
                 } catch (e: BridgeOp.ActionError) { denied(e.code) }
                 catch (_: Exception) { denied("CONNECT_CHECK_FAILED") }

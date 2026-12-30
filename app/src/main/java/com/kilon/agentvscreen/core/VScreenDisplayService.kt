@@ -127,12 +127,14 @@ class VScreenDisplayService : Binder {
                 PING -> { out.writeInt(0); out.writeInt(android.os.Process.myUid()) }
                 INJECT_KEY -> {
                     val id = data.readInt(); val key = data.readInt(); val longPress = data.readInt() != 0
+                    ownedDisplayInfo(id)
                     out.writeInt(0); out.writeInt(if (injectKey(id, key, longPress)) 1 else 0)
                 }
                 INJECT_DRAG -> {
                     val id = data.readInt()
                     val x1 = data.readInt(); val y1 = data.readInt(); val x2 = data.readInt(); val y2 = data.readInt()
                     val dur = data.readInt(); val hold = data.readInt()
+                    ownedDisplayInfo(id)
                     out.writeInt(0); out.writeInt(if (injectDrag(id, x1, y1, x2, y2, dur, hold)) 1 else 0)
                 }
                 LIST -> {
@@ -152,6 +154,12 @@ class VScreenDisplayService : Binder {
                     val id = data.readInt()
                     synchronized(displays) { if (displays.containsKey(id)) touched[id] = SystemClock.elapsedRealtime() }
                     out.writeInt(0)
+                }
+                GROUP_INFO -> {
+                    val id = data.readInt()
+                    val observed = ownedDisplayInfo(id, diagnostic = true)
+                    out.writeInt(0); out.writeInt(id); out.writeInt(observed.groupId)
+                    out.writeInt(observed.mainGroup); out.writeInt(observed.deviceFlags)
                 }
                 USER_ACTIVITY -> {
                     val id = data.readInt()
@@ -182,6 +190,7 @@ class VScreenDisplayService : Binder {
                     val id = data.readInt(); val op = data.readInt(); val pid = data.readInt()
                     val x = data.readFloat(); val y = data.readFloat()
                     synchronized(displays) { if (displays.containsKey(id)) touched[id] = SystemClock.elapsedRealtime() }
+                    if (op != 3) ownedDisplayInfo(id)
                     val okp = pointer(id, op, pid, x, y)
                     out.writeInt(0); out.writeInt(if (okp) 1 else 0); out.writeInt(synchronized(fingers) { fingers[id]?.list?.size ?: 0 })
                 }
@@ -218,6 +227,7 @@ class VScreenDisplayService : Binder {
                 }
                 MOVE_TASK -> {
                     val taskId = data.readInt(); val target = data.readInt()
+                    if (target != 0) ownedDisplayInfo(target)
                     val r = runCatching { moveTask(taskId, target) }
                     val e = r.exceptionOrNull()?.let { (it as? java.lang.reflect.InvocationTargetException)?.targetException ?: it }
                     out.writeInt(0); out.writeInt(if (r.isSuccess) 1 else 0)
@@ -631,12 +641,13 @@ class VScreenDisplayService : Binder {
     }
 
 
-    private data class OwnedDisplayInfo(val displayId: Int, val groupId: Int, val flags: Int)
+    private data class OwnedDisplayInfo(val groupId: Int, val mainGroup: Int, val deviceFlags: Int)
 
     private class PowerStageFailure(val stage: String, cause: Throwable? = null) : Exception(stage, cause)
 
     /** The service's own VD plus the system's real DisplayInfo; never infer ownership from a caller-supplied id. */
-    private fun ownedDisplayInfo(displayId: Int): OwnedDisplayInfo {
+    private fun ownedDisplayInfo(displayId: Int, diagnostic: Boolean = false): OwnedDisplayInfo {
+        if (displayId <= 0) throw PowerStageFailure("INVALID_DISPLAY")
         val vd = synchronized(displays) { displays[displayId] }
             ?: throw PowerStageFailure("OWNERSHIP_UNAVAILABLE")
         val display = runCatching { displayManager().getDisplay(displayId) }.getOrElse { throw PowerStageFailure("OWNERSHIP_LOOKUP_FAILED", it) }
@@ -652,10 +663,19 @@ class VScreenDisplayService : Binder {
         if (returned is Boolean && !returned) throw PowerStageFailure("OWNERSHIP_INFO_REJECTED")
         val group = runCatching { infoClass.getDeclaredField("displayGroupId").apply { isAccessible = true }.getInt(info) }
             .getOrElse { throw PowerStageFailure("GROUP_LOOKUP_FAILED", it) }
-        if (group <= 0) throw PowerStageFailure("GROUP_UNSAFE")
-        val flags = synchronized(displays) { meta[displayId]?.getOrNull(3) ?: 0 }
-        if (flags and OWN_DISPLAY_GROUP == 0) throw PowerStageFailure("GROUP_UNSAFE")
-        return OwnedDisplayInfo(displayId, group, flags)
+        val mainGroup = runCatching {
+            val primary = requireNotNull(displayManager().getDisplay(0))
+            val other = infoClass.getDeclaredConstructor().apply { isAccessible = true }.newInstance()
+            check(getter.invoke(primary, other) != false)
+            infoClass.getDeclaredField("displayGroupId").apply { isAccessible = true }.getInt(other)
+        }.getOrDefault(-1)
+        val flags = synchronized(displays) {
+            if (displays[displayId] !== vd) throw PowerStageFailure("DISPLAY_CHANGED")
+            meta[displayId]?.getOrNull(3) ?: 0
+        }
+        if (!diagnostic && (group <= 0 || mainGroup < 0 || group == mainGroup || flags and OWN_DISPLAY_GROUP == 0))
+            throw PowerStageFailure("GROUP_UNSAFE")
+        return OwnedDisplayInfo(group, mainGroup, display.flags)
     }
 
     private fun powerService(): Any {
@@ -737,7 +757,8 @@ class VScreenDisplayService : Binder {
         /** A display nobody touched for this long (Minis gone) is released. */
         const val ORPHAN_MS = 20 * 60_000L
         /** Bump when the protocol changes, so Shizuku restarts an old service process. */
-        const val PROTOCOL = 10
+        const val PROTOCOL = 11
+        const val GROUP_INFO = FIRST_CALL_TRANSACTION + 20
         /** Shizuku's reserved "destroy user service" transaction. */
         const val DESTROY_CODE = 16777115
         private const val SHELL_PKG = "com.android.shell"
@@ -753,7 +774,7 @@ class VScreenDisplayService : Binder {
         fun isRoutedTransaction(code: Int): Boolean = when (code) {
             CREATE, RELEASE, PING, INJECT_KEY, INJECT_DRAG, REMOVE_TASK,
             LIST, SET_SURFACE, TOUCH, ROTATION, POINTER, APS, PARK, MOVE_TASK,
-            LIST_TASKS, FOCUSED, FOCUS_TASK, USER_ACTIVITY, WAKE_UP_WITH_DISPLAY -> true
+            LIST_TASKS, FOCUSED, FOCUS_TASK, USER_ACTIVITY, WAKE_UP_WITH_DISPLAY, GROUP_INFO -> true
             else -> false
         }
 

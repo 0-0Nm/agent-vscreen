@@ -18,7 +18,7 @@ node-wait REF ms 等变化，node-watch REF ms 观察回落，100..5000ms，变�
         return when (args[1]) {
             "topics" -> topics
             "connection-status", "connect", "reconnect" -> "命名会话：connection-status 只读缓存状态，不建屏。connect / reconnect 经用户同意仅空闲无屏时检查特权通道，不绑定副屏服务、不申请权限、不修改系统设置。READY 不等于预检通过。用户停止或要求本机重连时停止。"
-            "preflight", "screen-preflight" -> "screen-preflight --check-only 只复核已绑定实例，NO_DISPLAY 不会建屏。另获同意后 screen-preflight [--require-shell --no-fallback] [--portrait 或 --landscape]：命名会话，严格模式固定开启。仅建屏/检查本会话空屏，不启动应用、不抢占。flags_pass 仅为服务报告，非运行验证；确认前不要 launch。释放、换代、接管、换向后重新预检。"
+            "display-diagnostics", "preflight", "screen-preflight" -> "screen-preflight --check-only 只复核已绑定实例，NO_DISPLAY 不会建屏。另获同意后 screen-preflight [--require-shell --no-fallback] [--portrait 或 --landscape]：命名会话，严格模式固定开启。仅建屏/检查本会话空屏，不启动应用、不抢占。display-diagnostics 只读复核。flags_pass 仅为创建标志；实际显示组同组或未知阻断。strict_background_ready=false 时不要恢复提取或启动应用。释放、换代、接管、换向后重新预检。"
             "nodes", "node-list", "node-wait", "node-watch", "node-export", "node-text" -> nodes
             "frames", "frame-watch", "frame-info", "frame-peak" -> frames
             "waits" -> waits

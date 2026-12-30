@@ -156,6 +156,16 @@ internal object VScreenRemoteDisplay {
             .getOrNull()?.takeIf { liveBinder() === b }
     }
 
+    fun observeGroups(id: Int): GroupEvidence {
+        val b = liveBinder() ?: return GroupEvidence()
+        if (id <= 0) return GroupEvidence()
+        return runCatching {
+            transact(b, VScreenDisplayService.GROUP_INFO, { it.writeInt(id) }) { p ->
+                check(p.dataAvail() >= 16 && p.readInt() == id)
+                GroupEvidence(p.readInt(), p.readInt(), p.readInt())
+            }.also { check(liveBinder() === b) }
+        }.getOrElse { GroupEvidence() }
+    }
     fun liveBinder(): IBinder? = binder?.takeIf { it.isBinderAlive }
     fun listTasks(displayId: Int): Result<List<DisplayTask>> = call(VScreenDisplayService.LIST_TASKS, { it.writeInt(displayId) }, ::decodeTasks)
     private fun decodeTasks(r: Parcel): List<DisplayTask> {

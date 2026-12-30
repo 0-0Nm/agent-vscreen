@@ -656,6 +656,7 @@ object BackgroundOperation {
         if (!maySwitch()) throw ActionError("USER_TAKEOVER_REQUIRED", "请先接管当前副屏，再切换应用")
         if (!d.shellOwned || !d.trusted || d.displayId <= 0)
             throw ActionError("INVALID_DISPLAY", "只能在受信任副屏打开应用")
+        GroupEvidence.requireIsolated(d)
         val ticket = beginInspectorView()
         try {
             if (d.parked) unpark(d)
@@ -917,7 +918,7 @@ object BackgroundOperation {
         val s = _state.value
         val id = s.displayId ?: return
         if (s.takeoverSessionId != sessionId) return
-        Thread { runCatching { op(id) } }.apply { isDaemon = true; name = "vscreen-user-input" }.start()
+        Thread { runCatching { if (GroupEvidence.permits(id) && _state.value.takeoverSessionId == sessionId) op(id) } }.apply { isDaemon = true; name = "vscreen-user-input" }.start()
     }
 
     // ── agent side ─────────────────────────────────────────────────────────
@@ -998,10 +999,10 @@ object BackgroundOperation {
         if (s.displayId == null) throw ActionError("NO_DISPLAY", "没有副屏，未创建")
         if (s.ownerSessionId != sid || s.userStopped || s.takeoverSessionId != null || s.operating)
             throw ActionError("PREFLIGHT_BUSY", "没有可复核的本会话副屏")
-        val d = checkedScreen(sid)
+        val d = checkedScreen(sid, diagnostic = true)
         val empty = VScreenRemoteDisplay.listTasksIfConnected(d.displayId)?.isEmpty()
             ?: throw ActionError("TASKS_UNAVAILABLE", "无法核对任务")
-        if (checkedScreen(sid) !== d) throw ActionError("STALE_SCREEN", "预检实例变化")
+        if (checkedScreen(sid, diagnostic = true) !== d) throw ActionError("STALE_SCREEN", "预检实例变化")
         return DisplayGuard.report(d).put("check_only",true).put("created",false).put("empty",empty)
             .put("instance_match",true).put("service_connected",true).put("service_tasks_api",true)
     }
@@ -1059,12 +1060,13 @@ object BackgroundOperation {
             DisplayGuard.report(d).put("created",old == null).put("empty",list.isEmpty())
         }
     }
-    internal fun checkedScreen(sid: String): VScreenDisplay {
+    internal fun checkedScreen(sid: String, diagnostic: Boolean = false): VScreenDisplay {
         val pin = checked ?: throw ActionError("PREFLIGHT_REQUIRED", "先执行 screen-preflight，不会自动创建受限副屏")
         val d = pin.screen
         if (pin.sid != sid) throw ActionError("PREFLIGHT_REQUIRED", "需要当前会话独立预检")
         if (DisplayGuard.verifyRemote(d) !== pin.remote) throw ActionError("SERVICE_CHANGED", "重新核对副屏服务")
         val s = _state.value
+        if (!diagnostic) GroupEvidence.requireIsolated(d)
         if (checked !== pin || pin.rotation != d.rotation || s.userStopped || s.takeoverSessionId != null ||
             s.generation != d.generation || s.displayId != d.displayId || acquireExistingOwned(sid) !== d)
             throw ActionError("STALE_SCREEN", "预检实例失效")
@@ -1388,6 +1390,7 @@ object BackgroundOperation {
             }
             VScreenDisplayHealth.PreActionBlock.NONE -> Unit
         }
+        if (!isRead) GroupEvidence.requireIsolated(d)
         if (!strictReadOnly) {
             try {
                 if (isRead) VScreenAwake.ensure(d)?.let { _state.update { st -> st.copy(note = it) } }
@@ -1488,6 +1491,7 @@ object BackgroundOperation {
      */
     @Throws(ActionError::class)
     fun typeText(displayId: Int, text: String, append: Boolean): String {
+        GroupEvidence.requireId(displayId)
         val svc = VScreenAccessibilityService.getInstance()
         if (svc != null) {
             val focused = nodeRoots(displayId).firstNotNullOfOrNull {
@@ -1562,6 +1566,7 @@ object BackgroundOperation {
      */
     @Throws(ActionError::class)
     fun typeFact(displayId: Int, text: String, append: Boolean, tappedAt: Pair<Int, Int>? = null, focusBefore: String? = null): TypeFact {
+        GroupEvidence.requireId(displayId)
         val svc = VScreenAccessibilityService.getInstance()
         val roots = if (svc != null) nodeRoots(displayId) else emptyList()
         val a11y = svc != null && roots.isNotEmpty()

@@ -15,14 +15,14 @@ class VScreenDisplayServiceProtocolTest {
             VScreenDisplayService.ROTATION, VScreenDisplayService.POINTER, VScreenDisplayService.APS,
             VScreenDisplayService.PARK, VScreenDisplayService.MOVE_TASK, VScreenDisplayService.LIST_TASKS,
             VScreenDisplayService.FOCUSED, VScreenDisplayService.FOCUS_TASK, VScreenDisplayService.USER_ACTIVITY,
-            VScreenDisplayService.WAKE_UP_WITH_DISPLAY)
+            VScreenDisplayService.WAKE_UP_WITH_DISPLAY, VScreenDisplayService.GROUP_INFO)
         assertEquals(txns.size, txns.toSet().size)
         txns.forEach { assertTrue("Legal transaction must pass the production gate: $it", VScreenDisplayService.isRoutedTransaction(it)) }
         assertEquals(Binder.FIRST_CALL_TRANSACTION + 9, VScreenDisplayService.ROTATION)
         assertEquals(Binder.FIRST_CALL_TRANSACTION + 17, VScreenDisplayService.USER_ACTIVITY)
         assertEquals(Binder.FIRST_CALL_TRANSACTION + 18, VScreenDisplayService.WAKE_UP_WITH_DISPLAY)
         assertNotEquals(VScreenDisplayService.ROTATION, VScreenDisplayService.USER_ACTIVITY)
-        assertEquals(10, VScreenDisplayService.PROTOCOL)
+        assertEquals(11, VScreenDisplayService.PROTOCOL)
     }
 
     @Test fun sparsePowerTransactionsUseTheSameRouteGateAsOnTransact() {
