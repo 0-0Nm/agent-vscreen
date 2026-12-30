@@ -72,7 +72,7 @@ jobs:
           "$DIR/gradle-8.11.1/bin/gradle" --version
       - uses: gradle/actions/setup-gradle@v4
       - name: Run targeted display-health unit tests
-        run: gradle --no-daemon --max-workers=2 -Dorg.gradle.jvmargs='-Xmx2g -Dfile.encoding=UTF-8' -Pkotlin.compiler.execution.strategy=in-process :app:testDebugUnitTest --tests 'com.kilon.agentvscreen.core.DisplayHealthGuardTest' --tests 'com.kilon.agentvscreen.core.VScreenPowerPolicyTest' --tests 'com.kilon.agentvscreen.cmd.ScopedDumpTest' --tests 'com.kilon.agentvscreen.cmd.TextWindowTest' --tests 'com.kilon.agentvscreen.cmd.ExportBridgeTest' --tests 'com.kilon.agentvscreen.cmd.SegmentGuardTest' --tests 'com.kilon.agentvscreen.core.DisplayGuardTest' --tests 'com.kilon.agentvscreen.core.ScreenBoundaryTest' --tests 'com.kilon.agentvscreen.core.DisplayCallStatsTest' --tests 'com.kilon.agentvscreen.cmd.CalmWindowTest' --tests 'com.kilon.agentvscreen.cmd.FrameProbeTest' --tests 'com.kilon.agentvscreen.cmd.VScreenV49Test' --tests 'com.kilon.agentvscreen.cmd.VScreenV49Test.dumpIsARealHandlerRouteNotJustHelp' --tests 'com.kilon.agentvscreen.core.VScreenDisplayServiceProtocolTest' --tests 'com.kilon.agentvscreen.ui.OverlayGeometryTest' --tests 'com.kilon.agentvscreen.core.FramePumpDiagnosticsTest' --tests 'com.kilon.agentvscreen.cmd.LayoutInspectorPolicyTest' --tests 'com.kilon.agentvscreen.core.InspectorViewRegistryTest' --tests 'com.kilon.agentvscreen.cmd.LayoutInspectorV2Test' --tests 'com.kilon.agentvscreen.core.ManualDisplayPolicyTest' --tests 'com.kilon.agentvscreen.core.ManualPickerTest' --tests 'com.kilon.agentvscreen.ui.InspectorLoadGateTest' --tests 'com.kilon.agentvscreen.ui.ReviewAttentionPolicyTest' --tests 'com.kilon.agentvscreen.api.AgentGuideReviewTest' --tests 'com.kilon.agentvscreen.api.PortSettingsPolicyTest' --tests 'com.kilon.agentvscreen.api.RenderPolicyTest' --tests 'com.kilon.agentvscreen.api.DesignStoreTest' --tests 'com.kilon.agentvscreen.host.DevilLogTest' --tests 'com.kilon.agentvscreen.cmd.InspectorReviewTest' --tests 'com.kilon.agentvscreen.cmd.InspectorWaitTest'
+        run: gradle --no-daemon --max-workers=2 -Dorg.gradle.jvmargs='-Xmx2g -Dfile.encoding=UTF-8' -Pkotlin.compiler.execution.strategy=in-process :app:testDebugUnitTest --tests 'com.kilon.agentvscreen.core.DisplayHealthGuardTest' --tests 'com.kilon.agentvscreen.core.VScreenPowerPolicyTest' --tests 'com.kilon.agentvscreen.cmd.ScopedDumpTest' --tests 'com.kilon.agentvscreen.cmd.TextWindowTest' --tests 'com.kilon.agentvscreen.cmd.ExportBridgeTest' --tests 'com.kilon.agentvscreen.cmd.SegmentGuardTest' --tests 'com.kilon.agentvscreen.core.DisplayGuardTest' --tests 'com.kilon.agentvscreen.core.LitSearchPolicyTest' --tests 'com.kilon.agentvscreen.core.ScreenBoundaryTest' --tests 'com.kilon.agentvscreen.core.DisplayCallStatsTest' --tests 'com.kilon.agentvscreen.cmd.CalmWindowTest' --tests 'com.kilon.agentvscreen.cmd.FrameProbeTest' --tests 'com.kilon.agentvscreen.cmd.VScreenV49Test' --tests 'com.kilon.agentvscreen.cmd.VScreenV49Test.dumpIsARealHandlerRouteNotJustHelp' --tests 'com.kilon.agentvscreen.core.VScreenDisplayServiceProtocolTest' --tests 'com.kilon.agentvscreen.ui.OverlayGeometryTest' --tests 'com.kilon.agentvscreen.core.FramePumpDiagnosticsTest' --tests 'com.kilon.agentvscreen.cmd.LayoutInspectorPolicyTest' --tests 'com.kilon.agentvscreen.core.InspectorViewRegistryTest' --tests 'com.kilon.agentvscreen.cmd.LayoutInspectorV2Test' --tests 'com.kilon.agentvscreen.core.ManualDisplayPolicyTest' --tests 'com.kilon.agentvscreen.core.ManualPickerTest' --tests 'com.kilon.agentvscreen.ui.InspectorLoadGateTest' --tests 'com.kilon.agentvscreen.ui.ReviewAttentionPolicyTest' --tests 'com.kilon.agentvscreen.api.AgentGuideReviewTest' --tests 'com.kilon.agentvscreen.api.PortSettingsPolicyTest' --tests 'com.kilon.agentvscreen.api.RenderPolicyTest' --tests 'com.kilon.agentvscreen.api.DesignStoreTest' --tests 'com.kilon.agentvscreen.host.DevilLogTest' --tests 'com.kilon.agentvscreen.cmd.InspectorReviewTest' --tests 'com.kilon.agentvscreen.cmd.InspectorWaitTest'
       - name: Stage targeted test artifacts
         if: always()
         shell: bash
@@ -102,7 +102,7 @@ jobs:
           python3 - <<'PYTEST'
           import json
           s = json.load(open('atvsx-targeted-test-results/SUMMARY.json'))
-          assert s['stats_tests'] >= 4 and s['route_test'] and s['boundary_tests'] >= 13 and s['reports_present'] and s['tests'] >= 189 and s['failures'] == 0 and s['errors'] == 0 and s['skipped'] == 0, s
+          assert s['stats_tests'] >= 4 and s['route_test'] and s['boundary_tests'] >= 13 and s['reports_present'] and s['tests'] >= 192 and s['failures'] == 0 and s['errors'] == 0 and s['skipped'] == 0, s
           PYTEST
       - name: Build Android arm64 Tailscale helper
         run: sh tsbridge/build.sh
@@ -158,8 +158,8 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" > atvsx-artifacts/apk-badging.txt
           grep -q "package: name='com.kilon.agentvscreen.lab'" atvsx-artifacts/apk-badging.txt
           grep -q "application-label:'ATVSX'" atvsx-artifacts/apk-badging.txt
-          grep -q "versionCode='62'" atvsx-artifacts/apk-badging.txt
-          grep -q "versionName='1.1.6-atvsx.53'" atvsx-artifacts/apk-badging.txt
+          grep -q "versionCode='63'" atvsx-artifacts/apk-badging.txt
+          grep -q "versionName='1.1.6-atvsx.54'" atvsx-artifacts/apk-badging.txt
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK" > atvsx-artifacts/signature-verification.txt
           python3 - <<'PYCERT'
           import pathlib, re
@@ -181,11 +181,11 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)" = "$GITHUB_SHA"
-          tag="atvsx-53-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          tag="atvsx-54-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           cd atvsx-artifacts
           sha256sum ATVSX-debug.apk > SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
-            --title "ATVSX .53 · Read-only diagnostics · $GITHUB_RUN_NUMBER" \
+            --title "ATVSX .54 · Scoped search click · $GITHUB_RUN_NUMBER" \
             --notes "Signed debug preview. Source: $GITHUB_SHA. CI: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
             ATVSX-debug.apk SHA256SUMS.txt source-commit.txt signing-certificate-sha256.txt

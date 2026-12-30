@@ -1008,6 +1008,62 @@ object BackgroundOperation {
     }
     @Volatile private var checked: Checked? = null
     private var litAttempt: Long? = null
+    private class SearchTicket(val pin: Checked, val pkg: String, val task: Int, val at: Long,
+                               val sample: () -> Int?)
+    @Volatile private var searchTicket: SearchTicket? = null
+
+    internal fun litSearchClick(sid: String, args: List<String>): org.json.JSONObject {
+        val out = org.json.JSONObject()
+        var attempted = false
+        fun result(ok: Boolean, code: String) = out.put("ok", ok).put("code", code).put("dispatch_attempted", attempted)
+        // A request queued before a successful launch cannot use its future grant.
+        val t = searchTicket ?: return result(false, "NO_GRANT")
+        val pin = t.pin
+        val d = pin.screen
+        if (sid != pin.sid || !DisplayGuard.sessionValid("lit-launch-test", sid) ||
+            !LitSearchPolicy.confirmed(args, d.displayId, d.generation)) return result(false, "INVALID_REQUEST")
+        return synchronized(inspectorUseLock) {
+            if (searchTicket !== t) return@synchronized result(false, "NO_GRANT")
+            searchTicket = null
+            try {
+                val service = checkNotNull(VScreenAccessibilityService.getInstance())
+                fun fresh(observed: Int?) {
+                    check(LitSearchPolicy.current(android.os.SystemClock.elapsedRealtime() - t.at, pin.sid, sid, t.task, observed))
+                    check(VScreenAccessibilityService.getInstance() === service && VScreenRemoteDisplay.liveBinder() === pin.remote)
+                    val s = _state.value
+                    check(acquireExistingOwned(sid) === d && d.rotation == pin.rotation && s.generation == d.generation &&
+                        s.displayId == d.displayId && !s.operating && !s.userStopped && s.takeoverSessionId == null &&
+                        s.privilege == Privilege.READY && !s.needsExplicitReconnect && checked === pin)
+                }
+                check(LitPolicy.matches(t.pkg))
+                fresh(t.task)
+                fresh(t.sample())
+                val scope = LitSearchWindow(service, d.displayId, t.pkg)
+                fun locate() = try { scope.find().also { scope.validate(it) } } catch (_: Exception) {
+                    throw ActionError("SEARCH_" + scope.stage, "search scope")
+                }
+                val first = locate()
+                fresh(t.sample())
+                val node = locate()
+                check(node == first)
+                fresh(t.sample())
+                scope.validate(node)
+                val dm = checkNotNull(ctx().getSystemService(android.hardware.display.DisplayManager::class.java))
+                val keyguard = checkNotNull(ctx().getSystemService(android.app.KeyguardManager::class.java))
+                check(dm.getDisplay(0)?.state == android.view.Display.STATE_ON &&
+                    VScreenAwake.stateOf(d) == android.view.Display.STATE_ON &&
+                    !keyguard.isKeyguardLocked && !keyguard.isDeviceLocked)
+                check(VScreenRemoteDisplay.focusDisplayIfConnected() == 0)
+                fresh(t.task)
+                attempted = true
+                val accepted = node.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)
+                fresh(t.sample())
+                if (accepted) result(true, "CLICK_ACCEPTED") else result(false, "CLICK_UNCONFIRMED")
+            } catch (e: Exception) {
+                result(false, if (attempted) "CLICK_UNCONFIRMED" else ((e as? ActionError)?.code ?: "CHECK_FAILED"))
+            }
+        }
+    }
     internal fun litPicker(pkg: String, id: Int, generation: Long): String = synchronized(inspectorUseLock) {
         manualTicketForManagement()
         val d = acquireExistingOwned(MANUAL_DISPLAY_OWNER)
@@ -1017,8 +1073,9 @@ object BackgroundOperation {
             result.optString("code") + if (result.optBoolean("dispatch_attempted")) "：已发出请求，请核对落点，不要重试" else "：未启动。请确认已解锁、两屏亮起、副屏为空且详细日志已开启")
         "已确认应用在副屏，未启用熄屏运行"
     }
-    internal fun litLaunchTest(sid: String, args: List<String>): org.json.JSONObject = runLit(sid,args,null)
-    private fun runLit(sid: String, args: List<String>, manual: VScreenDisplay?): org.json.JSONObject = synchronized(inspectorUseLock) {
+    internal fun litLaunchTest(sid: String, args: List<String>, fromLitOnly: Boolean = false): org.json.JSONObject = runLit(sid,args,null,fromLitOnly)
+    private fun runLit(sid: String, args: List<String>, manual: VScreenDisplay?, fromLitOnly: Boolean = false): org.json.JSONObject = synchronized(inspectorUseLock) {
+        searchTicket = null
         var sent = false
         fun fail(code: String): Nothing = throw ActionError(code, code)
         val out = org.json.JSONObject().put("strict_background_ready",false).put("fallback_allowed",false)
@@ -1076,6 +1133,10 @@ object BackgroundOperation {
             Thread.sleep(750)
             if (sample(true) != target) fail("TARGET_CHANGED")
             out.put("ok",true).put("display_id",d.displayId).put("landing_samples",2)
+            // Retain the original verifier and route history, never a node or page.
+            if (fromLitOnly && manual == null && target != null && target > 0 && checked === pin) {
+                searchTicket = SearchTicket(pin, pkg, target, android.os.SystemClock.elapsedRealtime()) { sample(true) }
+            }
         } catch (e: Exception) {
             out.put("ok",false).put("code",(e as? ActionError)?.code ?: "LIT_TEST_FAILED")
         }
