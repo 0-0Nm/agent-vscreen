@@ -113,6 +113,16 @@ internal class LitSearchWindow(private val service: VScreenAccessibilityService,
         return button to input
     }
 
+    fun edges(list: Node, viewport: android.graphics.Rect): LitNav.Edges {
+        window()
+        check(list.refresh() && belongs(list) && list.isVisibleToUser && list.isEnabled &&
+            list.isScrollable && !list.isEditable && !list.isPassword)
+        check(!viewport.isEmpty && viewport == android.graphics.Rect().also { list.getBoundsInScreen(it) })
+        val actions = list.actionList.map { it.id }
+        return LitNav.Edges(Node.ACTION_SCROLL_FORWARD in actions, Node.ACTION_SCROLL_BACKWARD in actions)
+            .also { check(it.forward || it.backward) }
+    }
+
     // Ephemeral leaf geometry only. No text, screen capture or persisted node IDs.
     fun anchors(list: Node): Pair<android.graphics.Rect,Map<Node,android.graphics.Rect>> {
         val viewport = android.graphics.Rect().also { list.getBoundsInScreen(it) }

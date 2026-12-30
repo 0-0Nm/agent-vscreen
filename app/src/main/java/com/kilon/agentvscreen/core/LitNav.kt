@@ -17,6 +17,28 @@ internal object LitNav {
         }
     }
     fun accepts(expected: Step, actual: Step) = expected == actual || (expected == Step.DOWN && actual == Step.UP)
+    data class Edges(val forward: Boolean, val backward: Boolean)
+
+    // Directional action availability, not a distance or a row identity.
+    fun edgeChanged(step: Step, before: Edges, after: Edges): Boolean = before != after && when (step) {
+        Step.UP -> before.backward && after.forward
+        Step.DOWN -> before.forward && after.backward
+        else -> false
+    }
+
+    class ReturnEdge private constructor(val direction: Step, val origin: Edges, val away: Edges) {
+        fun permits(step: Step, current: Edges) = step == direction && current == away
+        fun restored(step: Step, before: Edges, after: Edges) =
+            permits(step, before) && edgeChanged(step, before, after) && after == origin
+
+        companion object {
+            fun offer(step: Step, before: Edges, after: Edges, returning: Boolean): ReturnEdge? {
+                if (returning || !edgeChanged(step, before, after) || before.forward == before.backward) return null
+                return ReturnEdge(if (step == Step.UP) Step.DOWN else Step.UP, before, after)
+            }
+        }
+    }
+
     fun moved(delta: List<Int>, up: Boolean): Boolean {
         val signed = delta.map { if (up) it.toLong() else -it.toLong() }
         return signed.none { it < -8 } && signed.any { a -> a >= 24 && signed.count { kotlin.math.abs(it-a) <= 5 } >= 3 }

@@ -30,6 +30,39 @@ class LitNavTest {
         check(!LitNav.moved(listOf(0,1,1),true))
         check(!LitNav.moved(listOf(50,51),true))
     }
+    private val bottom = LitNav.Edges(false, true)
+    private val middle = LitNav.Edges(true, true)
+    private val top = LitNav.Edges(true, false)
+
+    @Test fun zeroAnchorsNeverProveGeometry() {
+        check(!LitNav.moved(emptyList(), true))
+        check(LitNav.edgeChanged(LitNav.Step.UP, bottom, middle))
+        check(LitNav.edgeChanged(LitNav.Step.DOWN, middle, bottom))
+        check(LitNav.edgeChanged(LitNav.Step.UP, bottom, top))
+    }
+    @Test fun noEvidenceFromAfterAlone() {
+        for (step in LitNav.Step.values()) {
+            check(!LitNav.edgeChanged(step, middle, middle))
+            check(!LitNav.edgeChanged(step, bottom, LitNav.Edges(false, false)))
+            check(LitNav.ReturnEdge.offer(step, middle, bottom, false) == null)
+        }
+        check(!LitNav.edgeChanged(LitNav.Step.DOWN, bottom, middle))
+        check(!LitNav.edgeChanged(LitNav.Step.UP, middle, bottom))
+        check(!LitNav.edgeChanged(LitNav.Step.CLOSE, top, middle))
+    }
+    @Test fun reverseOnlyFromExpectedStateAndTerminal() {
+        for ((first, origin) in listOf(LitNav.Step.UP to bottom, LitNav.Step.DOWN to top)) {
+            val back = if (first == LitNav.Step.UP) LitNav.Step.DOWN else LitNav.Step.UP
+            val pin = checkNotNull(LitNav.ReturnEdge.offer(first, origin, middle, false))
+            check(!pin.permits(first, middle) && !pin.permits(back, origin))
+            check(!pin.restored(back, middle, middle) && !pin.restored(first, middle, origin))
+            check(pin.restored(back, middle, origin))
+            check(LitNav.next(back, true) == null)
+        }
+        check(LitNav.ReturnEdge.offer(LitNav.Step.DOWN, top, bottom, true) == null)
+        val pin = checkNotNull(LitNav.ReturnEdge.offer(LitNav.Step.UP, bottom, top, false))
+        check(!pin.restored(LitNav.Step.DOWN, top, middle))
+    }
     @Test fun pageEvidence() {
         val labels = setOf("图片", "文件", "链接")
         check(LitNav.tabs(labels) && labels.none { LitNav.tabs(labels - it) })

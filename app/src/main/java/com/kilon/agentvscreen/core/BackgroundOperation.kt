@@ -1091,7 +1091,11 @@ object BackgroundOperation {
     }
 
     internal fun litAttemptActive() = litAttempt == _state.value.generation
-    private class NavGrant(val ticket: FieldTicket, val next: LitNav.Step)
+    private class ReturnPin(val edge: LitNav.ReturnEdge, val viewport: Rect, list: AccessibilityNodeInfo) {
+        // Equality witness only; never perform an action on a retained node.
+        val witness = java.util.concurrent.atomic.AtomicReference<AccessibilityNodeInfo?>(list)
+    }
+    private class NavGrant(val ticket: FieldTicket, val next: LitNav.Step, val restore: ReturnPin? = null)
     @Volatile private var navGrant: NavGrant? = null
 
     internal fun litAct(sid: String, args: List<String>): org.json.JSONObject {
@@ -1115,6 +1119,8 @@ object BackgroundOperation {
             }
         }
         if (grant == null || !LitNav.accepts(grant.next,step)) return result(false, "WRONG_NAV_STEP")
+        val restore = grant.restore
+        if (restore != null && step != restore.edge.direction) return result(false, "WRONG_NAV_STEP")
         return synchronized(inspectorUseLock) {
             if (navGrant !== grant) return@synchronized result(false, "GRANT_CHANGED")
             navGrant = null // burn before checks, including failed or uncertain dispatch
@@ -1150,9 +1156,24 @@ object BackgroundOperation {
                     else android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
                 if (!closing && last.first.actionList.none { it.id == action }) return@synchronized result(false,if(step == LitNav.Step.UP) "AT_BACKWARD_LIMIT" else "AT_FORWARD_LIMIT")
                 val beforeScroll = if (closing) null else scope.anchors(last.first)
+                val beforeEdges = beforeScroll?.let { scope.edges(last.first, it.first) }
+                if (beforeEdges != null) {
+                    check(last.first.actionList.any { it.id == action })
+                    if (restore != null) {
+                        reason = "RESTORE_BASELINE_CHANGED"
+                        val witness = checkNotNull(restore.witness.getAndSet(null))
+                        check(witness.windowId == last.first.windowId && witness == last.first &&
+                            restore.viewport == checkNotNull(beforeScroll).first && restore.edge.permits(step, beforeEdges))
+                    }
+                }
                 sample()
                 searchLights(d)
                 fresh(t.task)
+                if (beforeScroll != null) {
+                    check(scope.edges(last.first, beforeScroll.first) == beforeEdges)
+                    searchLights(d)
+                    fresh(t.task)
+                }
                 val actual = action
                 attempted = true
                 val accepted = last.first.performAction(actual)
@@ -1171,14 +1192,36 @@ object BackgroundOperation {
                     check(afterList == last.first)
                     val after = scope.anchors(afterList)
                     check(beforeScroll.first == after.first)
+                    val from = checkNotNull(beforeEdges)
+                    val to = scope.edges(afterList, after.first)
                     val deltas = beforeScroll.second.mapNotNull { (node,rect) ->
                         val b = after.second[node] ?: return@mapNotNull null
                         if (rect.left == b.left && rect.width()==b.width() && rect.height()==b.height()) b.top - rect.top else null
                     }
                     sample()
+                    val settled = locate().first
+                    check(settled == afterList && scope.edges(settled, after.first) == to)
+                    sample()
+                    searchLights(d)
+                    fresh(t.task)
+                    val edge = LitNav.edgeChanged(step, from, to)
+                    val offer = LitNav.ReturnEdge.offer(step, from, to, restore != null)
                     reply.put("position_verified",LitNav.moved(deltas,step == LitNav.Step.UP))
                         .put("shared_anchors",deltas.size)
-                        .put("forward_available_after",afterList.actionList.any { it.id == android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD })
+                        .put("forward_available_before", from.forward).put("forward_available_after", to.forward)
+                        .put("backward_available_before", from.backward).put("backward_available_after", to.backward)
+                        .put("edge_changed", edge).put("restore_available", offer != null)
+                    if (restore != null) {
+                        val restored = restore.edge.restored(step, from, to)
+                        reply.put("original_edge_restored", restored).put("ok", restored)
+                            .put("code", if (restored) "ORIGINAL_EDGE_RESTORED" else "RESTORE_UNCONFIRMED")
+                    } else if (offer != null) {
+                        val pin = ReturnPin(offer, Rect(after.first), settled)
+                        val ticket = FieldTicket(t, SystemClock.elapsedRealtime(), service)
+                        check(mainHandler.postDelayed({ pin.witness.set(null) }, 30001L))
+                        reply.put("restore_step", offer.direction.body)
+                        navGrant = NavGrant(ticket, offer.direction, pin)
+                    }
                 }
                 LitNav.next(step, accepted)?.let { next ->
                     navGrant = NavGrant(FieldTicket(t, android.os.SystemClock.elapsedRealtime(), service), next)
