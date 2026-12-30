@@ -203,7 +203,16 @@ internal class LitControls(private val service: VScreenAccessibilityService, pri
         stage = phase + "_REFRESH"
         beforeRefresh?.invoke()
         window(id)
-        check(n.refresh() && shape(n) == s && bounds(n) == rect)
+        if (!n.refresh()) throw Redraw("TARGET_REFRESH")
+        stage = phase + "_IDENTITY"
+        check(belongs(n) && shape(n) == s)
+        val refreshedRect = bounds(n)
+        // A search clear affordance changes the text field width. Recheck viewport,
+        // not exact width, for readback only. Dispatch still needs identical bounds.
+        if (reading && !scroll) {
+            check(!refreshedRect.isEmpty && Rect.intersects(frame,refreshedRect) && Rect.intersects(rect,refreshedRect))
+        } else check(refreshedRect == rect)
+        stage = phase + "_VALUE"
         val after = verify()
         // During readback only, a cached old value may advance to the requested value.
         check(after == before || (echoOld != null && before == echoOld && after == c.arg))
@@ -226,12 +235,24 @@ internal class LitControls(private val service: VScreenAccessibilityService, pri
             check(SystemClock.elapsedRealtime() - start in 0L until 1500L)
         }
         stage = phase + "_WAIT"
-        Thread.sleep(140L)
+        Thread.sleep(if (pin != null) 320L else 450L)
         for (i in 0 until 6) {
             checkpoint()
             stage = phase
             val seen = try {
+                if (pin != null) {
+                    val scope = LitSearchWindow(service,display,pkg)
+                    val node = scope.field()
+                    check(node == pin.node && node.windowId == id && shape(node) == pin.shape)
+                    if (!node.refresh()) throw Redraw("FIELD_REFRESH")
+                    check(node.isVisibleToUser && node.isEnabled && node.isFocused && node.isEditable &&
+                        !node.isPassword && !node.isMultiLine && node.packageName?.toString() == pkg && shape(node)==pin.shape)
+                    check(value(node) == hit.value || value(node) == c.arg)
+                }
                 scan(c, id, pin, previous = if (pin == null) hit else null, echoOld = hit.value)
+            } catch (gap: LitSearchQa.Incomplete) {
+                stage = phase + "_" + gap.gap.name
+                null
             } catch (gap: Redraw) {
                 stage = phase + "_" + gap.reason
                 pending = null
@@ -264,6 +285,7 @@ internal class LitControls(private val service: VScreenAccessibilityService, pri
             if (i == 5 || SystemClock.elapsedRealtime() - start >= 1420L) break
             Thread.sleep(80L)
         }
+        if (pin == null && edgeChanged == false) return
         error("ECHO")
     }
 

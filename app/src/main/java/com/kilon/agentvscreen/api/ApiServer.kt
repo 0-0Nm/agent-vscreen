@@ -404,7 +404,7 @@ class ApiServer(private val ctx: Context) {
                 "已尝试清空，未能确认原框为空；画面为空也不算通过。停止，请人工核对，勿重写、重清、关闭或降级。"
             !ok && result.optBoolean("write_attempted") ->
                 "已尝试写入，尚未尝试清空。停止，请人工检查残留，勿重试或自动补清。"
-            result.optBoolean("may_remain") -> "可能有残留，请人工检查；停止，勿重试。"
+            !ok && result.optBoolean("may_remain") -> "可能有残留，请人工检查；停止，勿重试。"
             !ok && result.optBoolean("dispatch_attempted") -> "已尝试派发，停止，人工核对结果；勿重试或降级。"
             !ok -> LitAdvice.hint(result.optString("code"))
             result.optString("mode")=="work" -> if (result.optBoolean("clear_required")) "仅可清空本次原框；见 help work" else "亮屏工作模式，逐步核对，见 help work。接受不等于页面变化。"

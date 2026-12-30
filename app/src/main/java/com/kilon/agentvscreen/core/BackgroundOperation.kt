@@ -1125,7 +1125,7 @@ object BackgroundOperation {
                 w.pending = code == "TYPE"
                 org.json.JSONObject().put("ok",true).put("code",code + (if (code in listOf("TYPE","CLEAR")) "_VERIFIED" else "_ACCEPTED"))
                     .put("dispatch_attempted",true).put("clear_required",w.pending).put("mode","work")
-                    .put("stage",w.controls.stage).put("edge_changed",w.controls.edgeChanged ?: org.json.JSONObject.NULL)
+                    .put("may_remain",w.pending).put("stage",w.controls.stage).put("edge_changed",w.controls.edgeChanged ?: org.json.JSONObject.NULL)
                     .put("forward_after",w.controls.forwardAfter ?: org.json.JSONObject.NULL)
                     .put("remaining_ms",(120000L - (SystemClock.elapsedRealtime()-t.at)).coerceAtLeast(0L))
                     .put("act_suffix","--work ${d.displayId} ${d.generation} --confirmed")
