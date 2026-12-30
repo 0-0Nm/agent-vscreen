@@ -405,6 +405,10 @@ class ApiServer(private val ctx: Context) {
             return com.kilon.agentvscreen.cmd.NodeContent.run(ctx, session, argv)
         if (argv == listOf("capabilities")) return NativeOffloadResult(0,
             JSONObject().put("ok", true).put("data", com.kilon.agentvscreen.cmd.ScopedDump.capabilities()).toString() + "\n")
+        if (argv.firstOrNull() == "lit-launch-test") {
+            val result = BridgeOp.litLaunchTest(session, argv)
+            return NativeOffloadResult(if (result.optBoolean("ok")) 0 else 1, result.toString())
+        }
         if (argv.firstOrNull()=="status") return handler.handle(NativeOffloadRequest(listOf("vscreen")+argv,session))
         if (argv.firstOrNull() in setOf("connection-status", "connect", "reconnect", "display-diagnostics", "screen-preflight")) {
             fun denied(code:String, stage:String? = null) = NativeOffloadResult(1, JSONObject().put("ok",false).put("code",code).put("stage",stage ?: code).put("next",if (code == "NOT_CONNECTED") "connection-status" else "help preflight")

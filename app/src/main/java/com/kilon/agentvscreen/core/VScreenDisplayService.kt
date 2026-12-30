@@ -207,7 +207,8 @@ class VScreenDisplayService : Binder {
                         val id = data.readInt()
                         require(id > 0)
                         val owner = synchronized(displays) { checkNotNull(displays[id]) }
-                        ownedDisplayInfo(id)
+                        // Read-only routing evidence; input and power RPCs keep their own strict gates.
+                        ownedDisplayInfo(id, diagnostic = true)
                         val main = HashSet<Int>(); val side = HashSet<Int>()
                         var target: Int? = null
                         for (r in rootTasks(strict = true)) {

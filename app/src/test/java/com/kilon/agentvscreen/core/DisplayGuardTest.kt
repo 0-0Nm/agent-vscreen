@@ -2,6 +2,17 @@ package com.kilon.agentvscreen.core
 import org.junit.Assert.*
 import org.junit.Test
 class DisplayGuardTest {
+    @org.junit.Test fun litConditions() {
+        for (i in 0..7) check(LitPolicy.allowed(0,0,i and 1 != 0,i and 2 != 0,i and 4 != 0) == (i==7))
+        check(!LitPolicy.allowed(-1,0,true,true,true))
+        check(!LitPolicy.allowed(1,0,true,true,true))
+    }
+    @org.junit.Test fun litArguments() {
+        val a = listOf("lit-launch-test","example.app","2","1","--confirmed")
+        check(LitPolicy.valid(a) && !LitPolicy.valid(a.dropLast(1)) && !LitPolicy.valid(a + "--restart"))
+        check(!LitPolicy.valid(a.map { if (it == "2") "0" else it }))
+        check(!DisplayGuard.sessionValid(a.first(),"default"))
+    }
     @Test fun guardedSessionsDoNotNormalize() {
         for (verb in listOf("connection-status", "connect", "reconnect", "screen-preflight", "launch", "handoff")) {
             for (raw in listOf(null, "", "default", "a/b", " name", "a".repeat(65))) assertFalse(DisplayGuard.sessionValid(verb, raw))
