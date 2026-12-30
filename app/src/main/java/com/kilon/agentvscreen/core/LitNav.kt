@@ -2,21 +2,32 @@ package com.kilon.agentvscreen.core
 
 internal object LitNav {
     enum class Step(val body: String) {
-        SEARCH("tap 搜索聊天记录"), CLOSE("tap 关闭"), DOWN("scroll down"), UP("scroll up")
+        SEARCH("tap 搜索聊天记录"), CHECK("search-check"), CLOSE("tap 关闭"), DOWN("scroll down"), UP("scroll up")
     }
     fun next(step: Step, accepted: Boolean): Step? = if (!accepted) null else when (step) {
-        Step.SEARCH -> Step.CLOSE
+        Step.SEARCH -> Step.CHECK
+        Step.CHECK -> Step.CLOSE
         Step.CLOSE -> Step.DOWN
         Step.DOWN, Step.UP -> null
     }
-    fun explicit(a: List<String>) = a.firstOrNull() == "act" && a.any { it.contains("--lit") }
+    fun explicit(a: List<String>) = a.firstOrNull() == "act" && a.any {
+        it.contains("--lit") || it.split(';').any { part -> part.trimStart().startsWith(Step.CHECK.body, ignoreCase = true) }
+    }
     fun parse(a: List<String>, id: Int, gen: Long): Step? {
         if (id <= 0 || gen <= 0) return null
         return Step.values().singleOrNull {
             a == listOf("act", it.body, "--lit-only", id.toString(), gen.toString(), "--confirmed")
         }
     }
-    fun accepts(expected: Step, actual: Step) = expected == actual || (expected == Step.DOWN && actual == Step.UP)
+    // CHECK is the single post-click choice, never a second ticket alongside CLOSE.
+    fun options(expected: Step, restore: Step? = null): List<Step> = when {
+        restore != null -> if (restore == expected && restore in listOf(Step.UP, Step.DOWN)) listOf(restore) else emptyList()
+        expected == Step.CHECK -> listOf(Step.CHECK, Step.CLOSE)
+        expected == Step.DOWN -> listOf(Step.DOWN, Step.UP)
+        else -> listOf(expected)
+    }
+    fun accepts(expected: Step, actual: Step, restore: Step? = null) = actual in options(expected, restore)
+    fun command(step: Step, id: Int, gen: Long) = "act \"${step.body}\" --lit-only $id $gen --confirmed"
     data class Edges(val forward: Boolean, val backward: Boolean)
 
     // Directional action availability, not a distance or a row identity.

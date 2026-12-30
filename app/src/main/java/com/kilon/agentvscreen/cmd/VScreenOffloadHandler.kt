@@ -70,6 +70,7 @@ class VScreenOffloadHandler(internal val context: Context) : NativeOffloadHandle
         返回四段；【做了什么】里还会列出你以前给这个应用记的 note、存的段、暂停/继续步骤。
         --restart 冷启动；--landscape / --portrait 指定副屏方向
   act ["步骤; 步骤; …"] [--stop "<条件>"] [--watch 时长] [--paused] [--keep notify|wake] [--for 时长] [--save 名字] [--confirmed]
+        Today 亮屏特例（完整必填参数见 help preflight）：仅获准点击搜索后可另获准选 search-check 固定词核对清空或直接关闭。逐步授权、一步一调，禁止串联、自由输入、发送、唤醒、跨屏和提取。
         做一段操作（最多 40 步，用 ; 或换行分开），返回四段。不带步骤 = 看一眼（等画面稳定，最多 3 秒）。
         步骤：
           tap 目标 | press 目标 [时长，如 1.2s；纯数字是毫秒] | swipe x1 y1 x2 y2 [时长] | drag x1 y1 x2 y2 [x3 y3 …] [时长]

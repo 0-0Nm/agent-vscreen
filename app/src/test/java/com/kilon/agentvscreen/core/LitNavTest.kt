@@ -18,9 +18,31 @@ class LitNavTest {
     }
     @Test fun terminalAndFailedSteps() {
         for (step in LitNav.Step.values()) check(LitNav.next(step, false) == null)
-        check(LitNav.next(LitNav.Step.SEARCH, true) == LitNav.Step.CLOSE)
+        check(LitNav.next(LitNav.Step.SEARCH, true) == LitNav.Step.CHECK)
+        check(LitNav.next(LitNav.Step.CHECK, true) == LitNav.Step.CLOSE)
         check(LitNav.next(LitNav.Step.CLOSE, true) == LitNav.Step.DOWN)
         check(LitNav.next(LitNav.Step.DOWN, true) == null)
+    }
+    @Test fun singleChoiceOnlyAfterSearch() {
+        val choice = checkNotNull(LitNav.next(LitNav.Step.SEARCH, true))
+        check(LitNav.options(choice) == listOf(LitNav.Step.CHECK, LitNav.Step.CLOSE))
+        for (expected in LitNav.Step.values()) {
+            check(LitNav.accepts(expected, LitNav.Step.CHECK) == (expected == choice))
+            check(!LitNav.accepts(expected, LitNav.Step.CHECK, LitNav.Step.DOWN))
+        }
+        check(LitNav.options(LitNav.Step.DOWN, LitNav.Step.DOWN) == listOf(LitNav.Step.DOWN))
+        check(!LitNav.accepts(LitNav.Step.DOWN, LitNav.Step.UP, LitNav.Step.DOWN))
+        check(LitNav.command(choice, 42, 7L) == "act \"search-check\" --lit-only 42 7 --confirmed")
+    }
+    @Test fun noGenericFallbackOrPayload() {
+        for (body in listOf("search-check", "search-check foo", "tap x; search-check", "SEARCH-CHECK")) {
+            val bare = listOf("act", body)
+            check(LitNav.explicit(bare) && LitNav.parse(bare, 42, 7L) == null)
+            val a = bare + listOf("--lit-only", "42", "7", "--confirmed")
+            check((LitNav.parse(a, 42, 7L) == LitNav.Step.CHECK) == (body == "search-check"))
+            check(LitNav.parse(a + "--wake", 42, 7L) == null)
+        }
+        check(!LitNav.explicit(listOf("act", "type search-check")))
     }
     @Test fun scopedDirection() {
         check(LitNav.accepts(LitNav.Step.DOWN,LitNav.Step.UP))

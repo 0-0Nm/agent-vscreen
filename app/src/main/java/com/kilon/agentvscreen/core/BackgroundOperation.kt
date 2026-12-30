@@ -1037,11 +1037,13 @@ object BackgroundOperation {
         check(VScreenRemoteDisplay.focusDisplayIfConnected() == 0)
     }
 
+    private fun org.json.JSONObject.litOptions(d: VScreenDisplay, steps: List<LitNav.Step>) =
+        put("next_steps", org.json.JSONArray(steps.map { LitNav.command(it, d.displayId, d.generation) }))
+            .put("requires_new_consent", steps.isNotEmpty())
+
     internal fun litSearchField(sid: String, args: List<String>): org.json.JSONObject {
-        val trial = LitSearchQa.Trial()
-        var fieldStage = "ROUTE"
         fun result(ok: Boolean, code: String) = org.json.JSONObject().put("ok", ok).put("code", code)
-            .put("dispatch_attempted", trial.attempted).put("may_remain", trial.attempted && !ok)
+            .put("dispatch_attempted", false).put("may_remain", false)
         val grant = fieldTicket.get() ?: return result(false, "NO_GRANT")
         val t = grant.launch
         val d = t.pin.screen
@@ -1049,44 +1051,55 @@ object BackgroundOperation {
             !LitSearchQa.confirmed(args, d.displayId, d.generation)) return result(false, "INVALID_REQUEST")
         return synchronized(inspectorUseLock) {
             if (!fieldTicket.compareAndSet(grant, null)) return@synchronized result(false, "NO_GRANT")
-            try {
-                val service = checkNotNull(grant.source.get())
-                check(LitPolicy.matches(t.pkg))
-                val scope = LitSearchWindow(service, d.displayId, t.pkg)
-                var original: android.view.accessibility.AccessibilityNodeInfo? = null
-                lateinit var current: android.view.accessibility.AccessibilityNodeInfo
-                fun fresh() = searchFresh(t, sid, service, t.task, grant.at)
-                fun sample() {
-                    fresh()
-                    searchFresh(t, sid, service, t.sample(), grant.at)
-                }
-                fun verify(marked: Boolean) {
-                    sample()
-                    repeat(2) {
-                        val n = try { scope.field() } finally { fieldStage = scope.stage }
-                        check(original == null || original == n)
-                        original = n
-                        try { scope.verifyField(n, marked) } finally { fieldStage = scope.stage }
-                        current = n
-                        sample()
-                    }
-                    scope.verifyField(current, marked)
-                    searchLights(d)
-                    fresh()
-                }
-                fun change(mark: Boolean): Boolean {
-                    val bundle = android.os.Bundle().apply {
-                        putCharSequence(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
-                            if (mark) LitSearchQa.MARK else "")
-                    }
-                    return current.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT, bundle)
-                }
-                trial.run(::verify, { change(true) }, { change(false) })
-                navGrant = NavGrant(FieldTicket(t, android.os.SystemClock.elapsedRealtime(), service), LitNav.Step.CLOSE)
-                result(true, "CLEARED_VERIFIED")
-            } catch (_: Exception) {
-                result(false, if (trial.attempted) "FIELD_UNCONFIRMED" else "CHECK_FAILED").put("stage",fieldStage)
+            runFieldLocked(sid, grant)
+        }
+    }
+
+    // Both routes consume their original ticket under inspectorUseLock before entering.
+    private fun runFieldLocked(sid: String, grant: FieldTicket): org.json.JSONObject {
+        val t = grant.launch
+        val d = t.pin.screen
+        val trial = LitSearchQa.Trial()
+        var fieldStage = "ROUTE"
+        fun result(ok: Boolean, code: String) = org.json.JSONObject().put("ok", ok).put("code", code)
+            .put("dispatch_attempted", trial.attempted).put("may_remain", trial.attempted && !ok)
+        return try {
+            val service = checkNotNull(grant.source.get())
+            check(LitPolicy.matches(t.pkg))
+            val scope = LitSearchWindow(service, d.displayId, t.pkg)
+            var original: android.view.accessibility.AccessibilityNodeInfo? = null
+            lateinit var current: android.view.accessibility.AccessibilityNodeInfo
+            fun fresh() = searchFresh(t, sid, service, t.task, grant.at)
+            fun sample() {
+                fresh()
+                searchFresh(t, sid, service, t.sample(), grant.at)
             }
+            fun verify(marked: Boolean) {
+                sample()
+                repeat(2) {
+                    val n = try { scope.field() } finally { fieldStage = scope.stage }
+                    check(original == null || original == n)
+                    original = n
+                    try { scope.verifyField(n, marked) } finally { fieldStage = scope.stage }
+                    current = n
+                    sample()
+                }
+                scope.verifyField(current, marked)
+                searchLights(d)
+                fresh()
+            }
+            fun change(mark: Boolean): Boolean {
+                val bundle = android.os.Bundle().apply {
+                    putCharSequence(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                        if (mark) LitSearchQa.MARK else "")
+                }
+                return current.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT, bundle)
+            }
+            trial.run(::verify, { change(true) }, { change(false) })
+            navGrant = NavGrant(FieldTicket(t, android.os.SystemClock.elapsedRealtime(), service), LitNav.Step.CLOSE)
+            result(true, "CLEARED_VERIFIED").litOptions(d, listOf(LitNav.Step.CLOSE))
+        } catch (_: Exception) {
+            result(false, if (trial.attempted) "FIELD_UNCONFIRMED" else "CHECK_FAILED").put("stage",fieldStage)
         }
     }
 
@@ -1118,12 +1131,13 @@ object BackgroundOperation {
                 litSearchClick(sid, listOf(LitSearchPolicy.VERB, args[3], args[4], args[5]), nav = true)
             }
         }
-        if (grant == null || !LitNav.accepts(grant.next,step)) return result(false, "WRONG_NAV_STEP")
+        if (grant == null || !LitNav.accepts(grant.next, step, grant.restore?.edge?.direction)) return result(false, "WRONG_NAV_STEP")
         val restore = grant.restore
         if (restore != null && step != restore.edge.direction) return result(false, "WRONG_NAV_STEP")
         return synchronized(inspectorUseLock) {
             if (navGrant !== grant) return@synchronized result(false, "GRANT_CHANGED")
             navGrant = null // burn before checks, including failed or uncertain dispatch
+            if (step == LitNav.Step.CHECK) return@synchronized runFieldLocked(sid, grant.ticket)
             var reason = "SOURCE_OR_TARGET_CHANGED"
             try {
                 val service = checkNotNull(grant.ticket.source.get())
@@ -1226,7 +1240,8 @@ object BackgroundOperation {
                 LitNav.next(step, accepted)?.let { next ->
                     navGrant = NavGrant(FieldTicket(t, android.os.SystemClock.elapsedRealtime(), service), next)
                 }
-                reply
+                val issued = navGrant
+                reply.litOptions(d, if (issued == null) emptyList() else LitNav.options(issued.next, issued.restore?.edge?.direction))
             } catch (e: Exception) {
                 result(false, if (attempted) "NAV_UNCONFIRMED" else ((e as? ActionError)?.code ?: reason))
             }
@@ -1269,9 +1284,15 @@ object BackgroundOperation {
                 fresh(t.sample())
                 if (accepted) {
                     val ticket = FieldTicket(t, android.os.SystemClock.elapsedRealtime(), service)
-                    if (nav) navGrant = NavGrant(ticket, checkNotNull(LitNav.next(LitNav.Step.SEARCH, accepted)))
-                    else fieldTicket.set(ticket)
-                    result(true, "CLICK_ACCEPTED")
+                    if (nav) {
+                        val choice = checkNotNull(LitNav.next(LitNav.Step.SEARCH, accepted))
+                        navGrant = NavGrant(ticket, choice)
+                        result(true, "CLICK_ACCEPTED").litOptions(d, LitNav.options(choice))
+                    } else {
+                        fieldTicket.set(ticket)
+                        result(true, "CLICK_ACCEPTED").put("next_steps", org.json.JSONArray().put(
+                            "${LitSearchQa.VERB} ${d.displayId} ${d.generation} --confirmed")).put("requires_new_consent", true)
+                    }
                 } else result(false, "CLICK_UNCONFIRMED")
             } catch (e: Exception) {
                 result(false, if (attempted) "CLICK_UNCONFIRMED" else ((e as? ActionError)?.code ?: "CHECK_FAILED"))
@@ -1351,6 +1372,7 @@ object BackgroundOperation {
             out.put("ok",true).put("display_id",d.displayId).put("landing_samples",2)
             // Retain the original verifier and route history, never a node or page.
             if (fromLitOnly && manual == null && target != null && target > 0 && checked === pin) {
+                out.litOptions(d, listOf(LitNav.Step.SEARCH))
                 searchTicket = SearchTicket(pin, pkg, target, android.os.SystemClock.elapsedRealtime()) { sample(true) }
             }
         } catch (e: Exception) {
