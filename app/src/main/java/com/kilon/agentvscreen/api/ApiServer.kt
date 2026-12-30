@@ -360,7 +360,7 @@ class ApiServer(private val ctx: Context) {
         val raw = if (json?.has("session") == true) json.opt("session") as? String
             else r.headers["x-vscreen-session"] ?: r.q("session")
         return com.kilon.agentvscreen.core.DisplayGuard.sessionValid(
-            if (argv.firstOrNull() in setOf(com.kilon.agentvscreen.core.LitSearchPolicy.VERB, com.kilon.agentvscreen.core.LitSearchQa.VERB)) "lit-launch-test" else argv.firstOrNull(), raw)
+            if (com.kilon.agentvscreen.core.LitNav.explicit(argv) || argv.firstOrNull() in setOf(com.kilon.agentvscreen.core.LitSearchPolicy.VERB, com.kilon.agentvscreen.core.LitSearchQa.VERB)) "lit-launch-test" else argv.firstOrNull(), raw)
     }
     fun sessionOf(r: Req, json: JSONObject? = null): String =
         (json?.optString("session")?.takeIf { it.isNotBlank() } ?: r.headers["x-vscreen-session"] ?: r.q("session"))
@@ -392,6 +392,10 @@ class ApiServer(private val ctx: Context) {
     }
 
     fun exec(argv: List<String>, session: String): NativeOffloadResult {
+        if (argv.firstOrNull() == "act" && (com.kilon.agentvscreen.core.LitNav.explicit(argv) || (argv.size > 1 && BridgeOp.litAttemptActive()))) {
+            val result = BridgeOp.litAct(session, argv).put("fallback_allowed", false)
+            return NativeOffloadResult(if (result.optBoolean("ok")) 0 else 1, result.toString())
+        }
         TaskGuide.lookup(argv)?.let { return NativeOffloadResult(0, it + "\n") }
         if (argv == listOf("help", "all")) return NativeOffloadResult(0, VScreenOffloadHandler.HELP + "\n" + TaskGuide.topics + "\n")
         if (argv.firstOrNull() in setOf("design-capture", "design-submit", "design-review")) return designCommand(argv, session)

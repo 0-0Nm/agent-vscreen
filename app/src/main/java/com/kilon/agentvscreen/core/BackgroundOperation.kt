@@ -1007,7 +1007,7 @@ object BackgroundOperation {
             .put("instance_match",true).put("service_connected",true).put("service_tasks_api",true)
     }
     @Volatile private var checked: Checked? = null
-    private var litAttempt: Long? = null
+    @Volatile private var litAttempt: Long? = null
     private class SearchTicket(val pin: Checked, val pkg: String, val task: Int, val at: Long,
                                val sample: () -> Int?)
     @Volatile private var searchTicket: SearchTicket? = null
@@ -1082,6 +1082,7 @@ object BackgroundOperation {
                     return current.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT, bundle)
                 }
                 trial.run(::verify, { change(true) }, { change(false) })
+                navGrant = NavGrant(FieldTicket(t, android.os.SystemClock.elapsedRealtime(), service), LitNav.Step.CLOSE)
                 result(true, "CLEARED_VERIFIED")
             } catch (_: Exception) {
                 result(false, if (trial.attempted) "FIELD_UNCONFIRMED" else "CHECK_FAILED").put("stage",fieldStage)
@@ -1089,7 +1090,86 @@ object BackgroundOperation {
         }
     }
 
-    internal fun litSearchClick(sid: String, args: List<String>): org.json.JSONObject {
+    internal fun litAttemptActive() = litAttempt == _state.value.generation
+    private class NavGrant(val ticket: FieldTicket, val next: LitNav.Step)
+    @Volatile private var navGrant: NavGrant? = null
+
+    internal fun litAct(sid: String, args: List<String>): org.json.JSONObject {
+        var attempted = false
+        fun result(ok: Boolean, code: String) = org.json.JSONObject().put("ok", ok).put("code", code)
+            .put("dispatch_attempted", attempted)
+        if (!LitNav.explicit(args)) return result(false, "LIT_ONLY_AND_CONFIRMATION_REQUIRED")
+        val launch = searchTicket
+        val grant = navGrant
+        val t = launch ?: grant?.ticket?.launch ?: return result(false, "NO_ACTIVE_NAV_GRANT")
+        val d = t.pin.screen
+        if (sid != t.pin.sid || !DisplayGuard.sessionValid("lit-launch-test", sid))
+            return result(false, "SESSION_MISMATCH")
+        val step = LitNav.parse(args, d.displayId, d.generation)
+            ?: return result(false, "EXPECTED_EXACT_STEP_LIT_ONLY_SCREEN_GENERATION_CONFIRMED")
+        if (launch != null) {
+            if (step != LitNav.Step.SEARCH) return result(false, "SEARCH_REQUIRED")
+            return synchronized(inspectorUseLock) {
+                if (searchTicket !== launch) return@synchronized result(false, "GRANT_CHANGED")
+                litSearchClick(sid, listOf(LitSearchPolicy.VERB, args[3], args[4], args[5]), nav = true)
+            }
+        }
+        if (grant == null || step != grant.next) return result(false, "WRONG_NAV_STEP")
+        return synchronized(inspectorUseLock) {
+            if (navGrant !== grant) return@synchronized result(false, "GRANT_CHANGED")
+            navGrant = null // burn before checks, including failed or uncertain dispatch
+            var reason = "SOURCE_OR_TARGET_CHANGED"
+            try {
+                val service = checkNotNull(grant.ticket.source.get())
+                check(LitPolicy.matches(t.pkg))
+                val scope = LitSearchWindow(service, d.displayId, t.pkg)
+                fun fresh(observed: Int?) {
+                    reason = "STALE_OR_EXPIRED_BINDING"
+                    searchFresh(t, sid, service, observed, grant.ticket.at)
+                }
+                fun sample() { fresh(t.task); fresh(t.sample()) }
+                val closing = step == LitNav.Step.CLOSE
+                fun locate() = try {
+                    if (closing) scope.closeTarget() else scope.chatTarget()
+                } catch (_: Exception) { throw ActionError(step.name + "_" + scope.stage, "nav scope") }
+                sample()
+                val first = locate()
+                sample()
+                val current = locate()
+                reason = "TARGET_CHANGED"
+                check(first == current)
+                sample()
+                val last = locate()
+                reason = "TARGET_CHANGED"
+                check(last == current)
+                reason = "LIGHT_OR_FOCUS_CHANGED"
+                searchLights(d)
+                fresh(t.task)
+                val action = if (closing) android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK
+                    else android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+                if (!closing && last.first.actionList.none { it.id == action }) return@synchronized result(false,"AT_FORWARD_LIMIT")
+                val actual = action
+                attempted = true
+                val accepted = last.first.performAction(actual)
+                sample()
+                if (!accepted) return@synchronized result(false, "NAV_UNCONFIRMED")
+                if (closing) {
+                    Thread.sleep(550)
+                    sample()
+                    scope.validate(scope.find())
+                }
+                val reply = result(true, if (closing) "CLOSE_VERIFIED" else "SCROLL_ACCEPTED").put("action",actual)
+                LitNav.next(step, accepted)?.let { next ->
+                    navGrant = NavGrant(FieldTicket(t, android.os.SystemClock.elapsedRealtime(), service), next)
+                }
+                reply
+            } catch (e: Exception) {
+                result(false, if (attempted) "NAV_UNCONFIRMED" else ((e as? ActionError)?.code ?: reason))
+            }
+        }
+    }
+
+    internal fun litSearchClick(sid: String, args: List<String>, nav: Boolean = false): org.json.JSONObject {
         val out = org.json.JSONObject()
         var attempted = false
         fun result(ok: Boolean, code: String) = out.put("ok", ok).put("code", code).put("dispatch_attempted", attempted)
@@ -1124,7 +1204,9 @@ object BackgroundOperation {
                 val accepted = node.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)
                 fresh(t.sample())
                 if (accepted) {
-                    fieldTicket.set(FieldTicket(t, android.os.SystemClock.elapsedRealtime(), service))
+                    val ticket = FieldTicket(t, android.os.SystemClock.elapsedRealtime(), service)
+                    if (nav) navGrant = NavGrant(ticket, checkNotNull(LitNav.next(LitNav.Step.SEARCH, accepted)))
+                    else fieldTicket.set(ticket)
                     result(true, "CLICK_ACCEPTED")
                 } else result(false, "CLICK_UNCONFIRMED")
             } catch (e: Exception) {
@@ -1143,6 +1225,7 @@ object BackgroundOperation {
     }
     internal fun litLaunchTest(sid: String, args: List<String>, fromLitOnly: Boolean = false): org.json.JSONObject = runLit(sid,args,null,fromLitOnly)
     private fun runLit(sid: String, args: List<String>, manual: VScreenDisplay?, fromLitOnly: Boolean = false): org.json.JSONObject = synchronized(inspectorUseLock) {
+        navGrant = null
         fieldTicket.set(null)
         searchTicket = null
         var sent = false

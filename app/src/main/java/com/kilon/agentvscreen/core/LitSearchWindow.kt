@@ -87,4 +87,54 @@ internal class LitSearchWindow(private val service: VScreenAccessibilityService,
         check(n.refresh() && belongs(n) && matches(n))
         check(n.isEnabled && n.isClickable && !n.isPassword && n.actionList.any { it.id == Node.ACTION_CLICK })
     }
+
+    private fun closeLabel(n: Node) = n.isVisibleToUser &&
+        (n.text?.toString() == "关闭" || n.contentDescription?.toString() == "关闭")
+
+    fun closeTarget(): Pair<Node, Node> {
+        val input = field()
+        verifyField(input, false)
+        val tabs = mutableSetOf<String>()
+        val button = unique { n ->
+            if (n.isVisibleToUser && n != input) for (value in listOf(n.text, n.contentDescription)) {
+                when (val label = value?.toString()) {
+                    "文件", "图片", "链接" -> tabs.add(checkNotNull(label))
+                }
+            }
+            closeLabel(n)
+        }
+        stage = "SEARCH_TABS_REQUIRED"
+        check(LitNav.tabs(tabs) && button != input)
+        verifyField(input, false)
+        stage = "CLOSE_NOT_ACTIONABLE"
+        check(button.refresh() && belongs(button) && closeLabel(button) && button.isClickable &&
+            button.isEnabled && !button.isPassword && !button.isEditable &&
+            button.actionList.any { it.id == Node.ACTION_CLICK })
+        return button to input
+    }
+
+    fun chatTarget(): Pair<Node, Node> {
+        val search = find()
+        validate(search)
+        val labels = mutableSetOf<String>()
+        var close = false
+        val list = unique { n ->
+            if (closeLabel(n)) close = true
+            if (n.isVisibleToUser) for (text in listOf(n.text,n.contentDescription)) {
+                val v = text?.toString()
+                if (v != null && v in setOf("添加附件","切换语音输入","打开设置")) labels.add(v)
+            }
+            n.isVisibleToUser && n.isScrollable && !n.isEditable && !n.isPassword &&
+                n.actionList.any { it.id == Node.ACTION_SCROLL_FORWARD || it.id == Node.ACTION_SCROLL_BACKWARD }
+        }
+        stage = "CHAT_LIST_NOT_PROVEN"
+        val rect = android.graphics.Rect().also { list.getBoundsInScreen(it) }
+        val icon = android.graphics.Rect().also { search.getBoundsInScreen(it) }
+        val editor = android.graphics.Rect().also { field().getBoundsInScreen(it) }
+        check(list != search && list.refresh() && belongs(list) && list.isVisibleToUser &&
+            list.isEnabled && !list.isPassword && !list.isEditable && matches(search) && !close &&
+            labels.size == 3 && rect.height() > 0 && rect.width()>0 && rect.centerY() > icon.centerY() &&
+            rect.centerY() < editor.centerY() && rect.height() > (editor.centerY()-icon.centerY())/3)
+        return list to search
+    }
 }
