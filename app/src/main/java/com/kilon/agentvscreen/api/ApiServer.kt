@@ -405,8 +405,10 @@ class ApiServer(private val ctx: Context) {
             return com.kilon.agentvscreen.cmd.NodeContent.run(ctx, session, argv)
         if (argv == listOf("capabilities")) return NativeOffloadResult(0,
             JSONObject().put("ok", true).put("data", com.kilon.agentvscreen.cmd.ScopedDump.capabilities()).toString() + "\n")
-        if (argv.firstOrNull() == "lit-launch-test") {
-            val result = BridgeOp.litLaunchTest(session, argv)
+        if (argv.firstOrNull() == "lit-launch-test" ||
+            (argv.firstOrNull() == "launch" && argv.any { it.startsWith("--lit") })) {
+            val args = if (argv.first() == "launch") com.kilon.agentvscreen.core.LitPolicy.normalize(argv) else argv
+            val result = BridgeOp.litLaunchTest(session, args)
             return NativeOffloadResult(if (result.optBoolean("ok")) 0 else 1, result.toString())
         }
         if (argv.firstOrNull()=="status") return handler.handle(NativeOffloadRequest(listOf("vscreen")+argv,session))

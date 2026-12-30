@@ -1007,24 +1007,40 @@ object BackgroundOperation {
             .put("instance_match",true).put("service_connected",true).put("service_tasks_api",true)
     }
     @Volatile private var checked: Checked? = null
-    private var litAttempt: VScreenDisplay? = null
-    internal fun litLaunchTest(sid: String, args: List<String>): org.json.JSONObject = synchronized(inspectorUseLock) {
+    private var litAttempt: Long? = null
+    internal fun litPicker(pkg: String, id: Int, generation: Long): String = synchronized(inspectorUseLock) {
+        manualTicketForManagement()
+        val d = acquireExistingOwned(MANUAL_DISPLAY_OWNER)
+        if (id != d.displayId || generation != d.generation) throw ActionError("STALE_SCREEN", "副屏已变化，请重新选择")
+        val result = runLit(MANUAL_DISPLAY_OWNER, listOf("lit-launch-test",pkg,id.toString(),generation.toString(),"--confirmed"), d)
+        if (!result.optBoolean("ok")) throw ActionError(result.optString("code"),
+            result.optString("code") + if (result.optBoolean("dispatch_attempted")) "：已发出请求，请核对落点，不要重试" else "：未启动。请确认已解锁、两屏亮起、副屏为空且详细日志已开启")
+        "已确认应用在副屏，未启用熄屏运行"
+    }
+    internal fun litLaunchTest(sid: String, args: List<String>): org.json.JSONObject = runLit(sid,args,null)
+    private fun runLit(sid: String, args: List<String>, manual: VScreenDisplay?): org.json.JSONObject = synchronized(inspectorUseLock) {
         var sent = false
         fun fail(code: String): Nothing = throw ActionError(code, code)
         val out = org.json.JSONObject().put("strict_background_ready",false).put("fallback_allowed",false)
         try {
             if (!LitPolicy.valid(args) || !DisplayGuard.sessionValid("lit-launch-test",sid)) fail("INVALID_ARGS")
             val pkg = args[1]
-            val digest = java.security.MessageDigest.getInstance("SHA-256").digest(pkg.toByteArray()).joinToString("") { "%02x".format(it) }
-            if (digest != "c2a8914ad0dfa7951c7552b659261b3e7bd8d63e4644460f846a7f0944704780") fail("NOT_TEST_TARGET")
-            val pin = checked ?: fail("PREFLIGHT_REQUIRED")
-            val d = checkedScreen(sid, diagnostic = true)
-            if (args[2] != d.displayId.toString() || args[3] != d.generation.toString() || litAttempt === d) fail("STALE_OR_USED")
+            if (!LitPolicy.matches(pkg)) fail("NOT_TEST_TARGET")
+            val pin = if (manual == null) checked ?: fail("PREFLIGHT_REQUIRED") else
+                Checked(sid,manual,manual.rotation,DisplayGuard.verifyRemote(manual))
+            val d = manual ?: checkedScreen(sid, diagnostic = true)
+            if (args[2] != d.displayId.toString() || args[3] != d.generation.toString() || litAttempt == d.generation) fail("STALE_OR_USED")
             fun verify() {
                 val s = _state.value
-                if (checked !== pin || checkedScreen(sid, diagnostic = true) !== d || s.operating ||
-                    s.privilege != Privilege.READY || s.needsExplicitReconnect || manuallyOpened() || holds > 0 ||
-                    relay.reserved() != null || relay.count() > 0 || inspectorViewing() ||
+                if (manual != null) {
+                    manualTicketForManagement()
+                    if (acquireExistingOwned(sid) !== manual || d.rotation != pin.rotation ||
+                        DisplayGuard.verifyRemote(d) !== pin.remote || s.generation != d.generation || s.displayId != d.displayId) fail("STALE_SCREEN")
+                } else if (sid == MANUAL_DISPLAY_OWNER || checked !== pin || checkedScreen(sid, diagnostic = true) !== d ||
+                    manuallyOpened() || inspectorViewing()) fail("STALE_SCREEN")
+                if (s.userStopped || s.takeoverSessionId != null || s.operating ||
+                    s.privilege != Privilege.READY || s.needsExplicitReconnect || holds > 0 ||
+                    relay.reserved() != null || relay.count() > 0 ||
                     !com.kilon.agentvscreen.host.DevilLog.isEnabled()) fail("TEST_UNAVAILABLE")
                 if (pkg == ctx().packageName || VScreenShell.isProtected(pkg) || VScreenStore.ruleFor(pkg) == VScreenStore.Rule.BLOCK) fail("APP_BLOCKED")
                 val g = GroupEvidence.inspect(d)
@@ -1052,7 +1068,7 @@ object BackgroundOperation {
             val component = VScreenShell.resolveLauncher(pkg) ?: fail("APP_NOT_FOUND")
             if (!component.startsWith("$pkg/") || !component.substringAfter('/').matches(Regex("[A-Za-z0-9_.]+"))) fail("BAD_COMPONENT")
             sample(false)
-            litAttempt = d
+            litAttempt = d.generation
             sent = true
             val r = VScreenShell.run(arrayOf("am","start","-W","--display",d.displayId.toString(),"-f","0x18000000","-a","android.intent.action.MAIN","-c","android.intent.category.LAUNCHER","-n",component),15000L)
             val target = sample(true)

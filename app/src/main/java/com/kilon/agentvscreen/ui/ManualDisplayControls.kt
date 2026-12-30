@@ -204,6 +204,17 @@ internal fun ManualDisplayControls(
                     } else {
                         LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
                             items(filtered, key = { it.packageName }) { app ->
+                                if (manualOwn && pickerTarget?.first != null && com.kilon.agentvscreen.core.LitPolicy.matches(app.packageName)) {
+                                    TextButton(onClick = {
+                                        val target = pickerTarget
+                                        val id = target?.first
+                                        if (target != null && id != null) runIo(
+                                            action = { BackgroundOperation.litPicker(app.packageName, id, target.second) },
+                                            success = { msg: String -> chooserOpen = false; Toast.makeText(context, msg, Toast.LENGTH_LONG).show() })
+                                    }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                                        Text("亮屏试开 ${app.label} · 仅空副屏，不唤醒")
+                                    }
+                                }
                                 TextButton(onClick = { launch(app) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                                     Column(Modifier.fillMaxWidth()) {
                                         Text(app.label, maxLines = 1)

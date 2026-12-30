@@ -2,6 +2,13 @@ package com.kilon.agentvscreen.core
 import org.junit.Assert.*
 import org.junit.Test
 class DisplayGuardTest {
+    @org.junit.Test fun litLaunchSyntax() {
+        val a = listOf("launch","example.app","--lit-only","401","1","--confirmed")
+        check(LitPolicy.valid(LitPolicy.normalize(a)))
+        check(!LitPolicy.matches(a[1]))
+        for (bad in listOf(a.dropLast(1), a+"--restart", a.reversed(), a.map { if(it=="401") "0" else it }))
+            check(LitPolicy.normalize(bad).isEmpty())
+    }
     @org.junit.Test fun litConditions() {
         for (i in 0..7) check(LitPolicy.allowed(0,0,i and 1 != 0,i and 2 != 0,i and 4 != 0) == (i==7))
         check(!LitPolicy.allowed(-1,0,true,true,true))
