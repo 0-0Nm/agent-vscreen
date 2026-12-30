@@ -1059,10 +1059,13 @@ object BackgroundOperation {
     private fun runFieldLocked(sid: String, grant: FieldTicket): org.json.JSONObject {
         val t = grant.launch
         val d = t.pin.screen
-        val trial = LitSearchQa.Trial()
+        val trial = LitSearchQa.Trial({ android.os.SystemClock.elapsedRealtime() }, { Thread.sleep(it) })
         var fieldStage = "ROUTE"
         fun result(ok: Boolean, code: String) = org.json.JSONObject().put("ok", ok).put("code", code)
             .put("dispatch_attempted", trial.attempted).put("may_remain", trial.attempted && !ok)
+            .put("phase", trial.phase.name).put("write_attempted", trial.attempted)
+            .put("write_confirmed", trial.writeConfirmed).put("clear_attempted", trial.clearAttempted)
+            .put("clear_confirmed", trial.phase == LitSearchQa.Phase.DONE)
         return try {
             val service = checkNotNull(grant.source.get())
             check(LitPolicy.matches(t.pkg))
@@ -1071,24 +1074,40 @@ object BackgroundOperation {
             lateinit var current: android.view.accessibility.AccessibilityNodeInfo
             fun fresh() = searchFresh(t, sid, service, t.task, grant.at)
             fun sample() {
+                fieldStage = "ROUTE"
                 fresh()
                 searchFresh(t, sid, service, t.sample(), grant.at)
             }
-            fun verify(marked: Boolean) {
+            fun guard() {
+                fieldStage = "LIGHTS_FOCUS"
+                searchLights(d)
+                fieldStage = "SESSION"
+                fresh()
+            }
+            fun verify(marked: Boolean): Boolean {
                 sample()
-                repeat(2) {
+                repeat(2) { pass ->
                     val n = try { scope.field() } finally { fieldStage = scope.stage }
-                    check(original == null || original == n)
-                    original = n
-                    try { scope.verifyField(n, marked) } finally { fieldStage = scope.stage }
+                    fieldStage = "FIELD_IDENTITY"
+                    if (original == null) original = n
+                    check(original == n)
+                    val ready = try { scope.fieldEcho(n, marked) } finally { fieldStage = scope.stage }
+                    // Once observed, a regression is not an asynchronous old value.
+                    if (!ready) {
+                        check(pass == 0)
+                        guard()
+                        fieldStage = "FIELD_VALUE"
+                        return false
+                    }
                     current = n
                     sample()
                 }
-                scope.verifyField(current, marked)
-                searchLights(d)
-                fresh()
+                try { scope.verifyField(current, marked) } finally { fieldStage = scope.stage }
+                guard()
+                return true
             }
             fun change(mark: Boolean): Boolean {
+                fieldStage = "SET_TEXT"
                 val bundle = android.os.Bundle().apply {
                     putCharSequence(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
                         if (mark) LitSearchQa.MARK else "")
@@ -1099,7 +1118,7 @@ object BackgroundOperation {
             navGrant = NavGrant(FieldTicket(t, android.os.SystemClock.elapsedRealtime(), service), LitNav.Step.CLOSE)
             result(true, "CLEARED_VERIFIED").litOptions(d, listOf(LitNav.Step.CLOSE))
         } catch (_: Exception) {
-            result(false, if (trial.attempted) "FIELD_UNCONFIRMED" else "CHECK_FAILED").put("stage",fieldStage)
+            result(false, if (trial.attempted) "FIELD_UNCONFIRMED" else "CHECK_FAILED").put("stage", if (trial.timedOut) "ECHO_TIMEOUT" else fieldStage)
         }
     }
 

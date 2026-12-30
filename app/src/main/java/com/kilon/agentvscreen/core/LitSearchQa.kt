@@ -20,19 +20,58 @@ internal object LitSearchQa {
         else -> value == ""
     }
 
-    class Trial {
+    // Only a proven previous state may lag. Unknown or foreign content aborts.
+    fun echo(marked: Boolean, showingHint: Boolean, hint: String?, value: String?): Boolean {
+        if (exact(marked, showingHint, hint, value)) return true
+        check(exact(!marked, showingHint, hint, value))
+        return false
+    }
+
+    enum class Phase { PRECHECK, WRITE_ATTEMPT, WRITE_CONFIRM, CLEAR_ATTEMPT, CLEAR_CONFIRM, DONE }
+    class Trial(private val now: () -> Long, private val pause: (Long) -> Unit) {
+        var phase = Phase.PRECHECK
+            private set
         var attempted = false
             private set
+        var writeConfirmed = false
+            private set
+        var clearAttempted = false
+            private set
+        var timedOut = false
+            private set
         private var used = false
-        fun run(verify: (Boolean) -> Unit, writeMark: () -> Boolean, clear: () -> Boolean) {
+
+        private fun await(marked: Boolean, verify: (Boolean) -> Boolean) {
+            val start = now()
+            for (index in 0 until 6) {
+                if (now() - start !in 0L until 1500L) break
+                val ready = verify(marked)
+                val elapsed = now() - start
+                if (elapsed !in 0L until 1500L) break
+                if (ready) return
+                if (index == 5 || elapsed >= 1420L) break
+                pause(80L)
+            }
+            timedOut = true
+            error("ECHO_TIMEOUT")
+        }
+
+        fun run(verify: (Boolean) -> Boolean, writeMark: () -> Boolean, clear: () -> Boolean) {
             check(!used)
             used = true
-            verify(false)
+            check(verify(false))
+            phase = Phase.WRITE_ATTEMPT
             attempted = true
             check(writeMark())
-            verify(true)
+            phase = Phase.WRITE_CONFIRM
+            await(true, verify)
+            writeConfirmed = true
+            phase = Phase.CLEAR_ATTEMPT
+            clearAttempted = true
             check(clear())
-            verify(false)
+            phase = Phase.CLEAR_CONFIRM
+            await(false, verify)
+            phase = Phase.DONE
         }
     }
 }

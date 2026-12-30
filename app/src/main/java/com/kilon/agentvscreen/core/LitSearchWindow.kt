@@ -28,7 +28,10 @@ internal class LitSearchWindow(private val service: VScreenAccessibilityService,
 
     private data class Identity(val id: String?, val hint: String?, val input: Int)
     private var identity: Identity? = null
-    fun verifyField(n: Node, marked: Boolean) {
+    fun verifyField(n: Node, marked: Boolean) = check(fieldEcho(n, marked))
+
+    fun fieldEcho(n: Node, marked: Boolean): Boolean {
+        stage = "WINDOW"
         window()
         stage = "FIELD_TYPE"
         check(n.refresh() && belongs(n) && n.isVisibleToUser && n.isEnabled && n.isEditable && n.isFocused &&
@@ -60,10 +63,11 @@ internal class LitSearchWindow(private val service: VScreenAccessibilityService,
         check(identity == null || identity == now)
         identity = now
         stage = "FIELD_VALUE"
-        check(LitSearchQa.exact(marked, n.isShowingHintText, hint, n.text?.toString().orEmpty()))
+        return LitSearchQa.echo(marked, n.isShowingHintText, hint, n.text?.toString().orEmpty())
     }
 
     private fun unique(predicate: (Node) -> Boolean): Node {
+        stage = "WINDOW"
         val root = checkNotNull(window().root)
         stage = "TREE"
         check(root.refresh() && belongs(root))

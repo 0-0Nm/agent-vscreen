@@ -38,15 +38,70 @@ class LitSearchQaTest {
         val expected = listOf("empty", "write", "match", "clear", "empty")
         for (fail in 0..5) {
             val seen = mutableListOf<String>()
-            val trial = LitSearchQa.Trial()
+            val trial = LitSearchQa.Trial({ 0L }, { error("unexpected wait") })
             fun step(name: String): Boolean { seen.add(name); return seen.lastIndex != fail }
             fun execute() = runCatching {
-                trial.run({ check(step(if (it) "match" else "empty")) }, { step("write") }, { step("clear") })
+                trial.run({ check(step(if (it) "match" else "empty")); true }, { step("write") }, { step("clear") })
             }.isSuccess
             check(execute() == (fail == 5))
             check(trial.attempted == (fail > 0))
             check(!execute())
             check(seen == expected.take(fail + 1))
+        }
+    }
+
+    @Test fun delayedBothWays() {
+        val mark = LitSearchQa.MARK
+        val values = listOf("", "", "", mark, mark, mark, "").iterator()
+        var time = 0L
+        var writes = 0
+        var clears = 0
+        val trial = LitSearchQa.Trial({ time }, { time += it })
+        trial.run({ LitSearchQa.echo(it, false, null, values.next()) },
+            { ++writes == 1 }, { ++clears == 1 })
+        check(!values.hasNext() && time > 0 && writes == 1 && clears == 1)
+        check(trial.writeConfirmed && trial.phase == LitSearchQa.Phase.DONE)
+    }
+
+    @Test fun takeoverOrForeignValueDuringEitherWaitIsTerminal() {
+        for (writing in listOf(true, false)) for (takeover in listOf(true, false)) {
+            var stopped = false
+            var writes = 0
+            var clears = 0
+            var readsAfterWait = 0
+            val trial = LitSearchQa.Trial({ 0L }, { stopped = true })
+            check(runCatching {
+                trial.run({ marked ->
+                    if (stopped) {
+                        readsAfterWait++
+                        check(!takeover)
+                        LitSearchQa.echo(marked, false, null, LitSearchQa.MARK + " ")
+                    } else writes == 0 || marked != writing
+                }, { ++writes == 1 }, { ++clears == 1 })
+            }.isFailure)
+            check(!trial.timedOut && readsAfterWait == 1 && writes == 1)
+            check(clears == (if (writing) 0 else 1))
+            check(trial.phase == (if (writing) LitSearchQa.Phase.WRITE_CONFIRM else LitSearchQa.Phase.CLEAR_CONFIRM))
+        }
+    }
+
+    @Test fun staleBoundAndLateSuccessCannotAuthorizeClear() {
+        for (late in listOf(true, false)) {
+            var time = 0L
+            var reads = 0
+            var clears = 0
+            val trial = LitSearchQa.Trial({ time }, { time += it })
+            check(runCatching {
+                trial.run({ marked ->
+                    if (!marked) true else {
+                        reads++
+                        if (late) time += 1500L
+                        late
+                    }
+                }, { true }, { clears++; true })
+            }.isFailure)
+            check(trial.timedOut && reads == (if (late) 1 else 6))
+            check(clears == 0 && !trial.clearAttempted && !trial.writeConfirmed)
         }
     }
 }
