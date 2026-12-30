@@ -23,7 +23,7 @@ node-wait REF ms 等变化，node-watch REF ms 观察回落，100..5000ms，变�
         return when (args[1]) {
             "topics" -> topics
             "connection-status", "connect", "reconnect" -> "命名会话：connection-status 只读缓存状态，不建屏。connect / reconnect 经用户同意仅空闲无屏时检查特权通道，不绑定副屏服务、不申请权限、不修改系统设置。READY 不等于预检通过。用户停止或要求本机重连时停止。"
-            "display-diagnostics", "preflight", "screen-preflight" -> "screen-preflight --check-only 只复核已绑定实例，NO_DISPLAY 不会建屏。另获同意后 screen-preflight [--require-shell --no-fallback] [--portrait 或 --landscape]：命名会话，严格模式固定开启。仅建屏/检查本会话空屏，不启动应用、不抢占。display-diagnostics 只读复核。flags_pass 仅为创建标志；实际显示组同组或未知阻断。严格后台未就绪时禁止常规启动或提取。单独获准且详细日志开启时可在已解锁亮屏的同组空副屏试开指定测试应用一次：launch 包名 --lit-only 屏号 代次 --confirmed；不允许输入。仅 Today 成功后 30 秒内另获明确许可，同会话 lit-search-click-test 屏号 代次 --confirmed，仅尝试点击唯一可见的“搜索聊天记录”一次。拒绝或未确认也不要重试；成功仅指动作获接受，不证明页面打开。不输入、不提交、不返回页面。释放、换代、接管、换向后重新预检。"
+            "display-diagnostics", "preflight", "screen-preflight" -> "screen-preflight --check-only 只复核已绑定实例，NO_DISPLAY 不会建屏。另获同意后 screen-preflight [--require-shell --no-fallback] [--portrait 或 --landscape]：命名会话，严格模式固定开启。仅建屏/检查本会话空屏，不启动应用、不抢占。display-diagnostics 只读复核。flags_pass 仅为创建标志；实际显示组同组或未知阻断。严格后台未就绪时禁止常规启动或提取。单独获准且详细日志开启时可在已解锁亮屏的同组空副屏试开指定测试应用一次：launch 包名 --lit-only 屏号 代次 --confirmed；不允许输入。仅 Today 成功后 30 秒内另获明确许可，同会话 lit-search-click-test 屏号 代次 --confirmed，仅尝试点击唯一可见的“搜索聊天记录”一次。拒绝或未确认也不要重试；成功仅指动作获接受，不证明页面打开。点击步骤不输入。仅 CLICK_ACCEPTED 后 30 秒内另获许可，同会话 lit-search-field-test 屏号 代次 --confirmed 一次：仅唯一、空白、有搜索提示的原生搜索框，写固定测试词、核对后清空并复核。不提交、不返回页面；应用可能即时检索。may_remain=true 时请人工检查残留，禁止重试。释放、换代、接管、换向后重新预检。"
             "nodes", "node-list", "node-wait", "node-watch", "node-export", "node-text" -> nodes
             "frames", "frame-watch", "frame-info", "frame-peak" -> frames
             "waits" -> waits

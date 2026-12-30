@@ -1012,6 +1012,83 @@ object BackgroundOperation {
                                val sample: () -> Int?)
     @Volatile private var searchTicket: SearchTicket? = null
 
+    private class FieldTicket(val launch: SearchTicket, val at: Long, service: VScreenAccessibilityService) {
+        val source = java.lang.ref.WeakReference(service)
+    }
+    private val fieldTicket = java.util.concurrent.atomic.AtomicReference<FieldTicket?>(null)
+
+    private fun searchFresh(t: SearchTicket, sid: String, service: VScreenAccessibilityService, observed: Int?, at: Long) {
+        val pin = t.pin
+        val d = pin.screen
+        check(LitSearchPolicy.current(android.os.SystemClock.elapsedRealtime() - at, pin.sid, sid, t.task, observed))
+        check(VScreenAccessibilityService.getInstance() === service && VScreenRemoteDisplay.liveBinder() === pin.remote)
+        val s = _state.value
+        check(acquireExistingOwned(sid) === d && d.rotation == pin.rotation && s.generation == d.generation &&
+            s.displayId == d.displayId && !s.operating && !s.userStopped && s.takeoverSessionId == null &&
+            s.privilege == Privilege.READY && !s.needsExplicitReconnect && checked === pin)
+    }
+
+    private fun searchLights(d: VScreenDisplay) {
+        val dm = checkNotNull(ctx().getSystemService(android.hardware.display.DisplayManager::class.java))
+        val keyguard = checkNotNull(ctx().getSystemService(android.app.KeyguardManager::class.java))
+        check(dm.getDisplay(0)?.state == android.view.Display.STATE_ON &&
+            VScreenAwake.stateOf(d) == android.view.Display.STATE_ON &&
+            !keyguard.isKeyguardLocked && !keyguard.isDeviceLocked)
+        check(VScreenRemoteDisplay.focusDisplayIfConnected() == 0)
+    }
+
+    internal fun litSearchField(sid: String, args: List<String>): org.json.JSONObject {
+        val trial = LitSearchQa.Trial()
+        var fieldStage = "ROUTE"
+        fun result(ok: Boolean, code: String) = org.json.JSONObject().put("ok", ok).put("code", code)
+            .put("dispatch_attempted", trial.attempted).put("may_remain", trial.attempted && !ok)
+        val grant = fieldTicket.get() ?: return result(false, "NO_GRANT")
+        val t = grant.launch
+        val d = t.pin.screen
+        if (sid != t.pin.sid || !DisplayGuard.sessionValid("lit-launch-test", sid) ||
+            !LitSearchQa.confirmed(args, d.displayId, d.generation)) return result(false, "INVALID_REQUEST")
+        return synchronized(inspectorUseLock) {
+            if (!fieldTicket.compareAndSet(grant, null)) return@synchronized result(false, "NO_GRANT")
+            try {
+                val service = checkNotNull(grant.source.get())
+                check(LitPolicy.matches(t.pkg))
+                val scope = LitSearchWindow(service, d.displayId, t.pkg)
+                var original: android.view.accessibility.AccessibilityNodeInfo? = null
+                lateinit var current: android.view.accessibility.AccessibilityNodeInfo
+                fun fresh() = searchFresh(t, sid, service, t.task, grant.at)
+                fun sample() {
+                    fresh()
+                    searchFresh(t, sid, service, t.sample(), grant.at)
+                }
+                fun verify(marked: Boolean) {
+                    sample()
+                    repeat(2) {
+                        val n = try { scope.field() } finally { fieldStage = scope.stage }
+                        check(original == null || original == n)
+                        original = n
+                        try { scope.verifyField(n, marked) } finally { fieldStage = scope.stage }
+                        current = n
+                        sample()
+                    }
+                    scope.verifyField(current, marked)
+                    searchLights(d)
+                    fresh()
+                }
+                fun change(mark: Boolean): Boolean {
+                    val bundle = android.os.Bundle().apply {
+                        putCharSequence(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                            if (mark) LitSearchQa.MARK else "")
+                    }
+                    return current.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT, bundle)
+                }
+                trial.run(::verify, { change(true) }, { change(false) })
+                result(true, "CLEARED_VERIFIED")
+            } catch (_: Exception) {
+                result(false, if (trial.attempted) "FIELD_UNCONFIRMED" else "CHECK_FAILED").put("stage",fieldStage)
+            }
+        }
+    }
+
     internal fun litSearchClick(sid: String, args: List<String>): org.json.JSONObject {
         val out = org.json.JSONObject()
         var attempted = false
@@ -1027,14 +1104,7 @@ object BackgroundOperation {
             searchTicket = null
             try {
                 val service = checkNotNull(VScreenAccessibilityService.getInstance())
-                fun fresh(observed: Int?) {
-                    check(LitSearchPolicy.current(android.os.SystemClock.elapsedRealtime() - t.at, pin.sid, sid, t.task, observed))
-                    check(VScreenAccessibilityService.getInstance() === service && VScreenRemoteDisplay.liveBinder() === pin.remote)
-                    val s = _state.value
-                    check(acquireExistingOwned(sid) === d && d.rotation == pin.rotation && s.generation == d.generation &&
-                        s.displayId == d.displayId && !s.operating && !s.userStopped && s.takeoverSessionId == null &&
-                        s.privilege == Privilege.READY && !s.needsExplicitReconnect && checked === pin)
-                }
+                fun fresh(observed: Int?) = searchFresh(t, sid, service, observed, t.at)
                 check(LitPolicy.matches(t.pkg))
                 fresh(t.task)
                 fresh(t.sample())
@@ -1048,17 +1118,15 @@ object BackgroundOperation {
                 check(node == first)
                 fresh(t.sample())
                 scope.validate(node)
-                val dm = checkNotNull(ctx().getSystemService(android.hardware.display.DisplayManager::class.java))
-                val keyguard = checkNotNull(ctx().getSystemService(android.app.KeyguardManager::class.java))
-                check(dm.getDisplay(0)?.state == android.view.Display.STATE_ON &&
-                    VScreenAwake.stateOf(d) == android.view.Display.STATE_ON &&
-                    !keyguard.isKeyguardLocked && !keyguard.isDeviceLocked)
-                check(VScreenRemoteDisplay.focusDisplayIfConnected() == 0)
+                searchLights(d)
                 fresh(t.task)
                 attempted = true
                 val accepted = node.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)
                 fresh(t.sample())
-                if (accepted) result(true, "CLICK_ACCEPTED") else result(false, "CLICK_UNCONFIRMED")
+                if (accepted) {
+                    fieldTicket.set(FieldTicket(t, android.os.SystemClock.elapsedRealtime(), service))
+                    result(true, "CLICK_ACCEPTED")
+                } else result(false, "CLICK_UNCONFIRMED")
             } catch (e: Exception) {
                 result(false, if (attempted) "CLICK_UNCONFIRMED" else ((e as? ActionError)?.code ?: "CHECK_FAILED"))
             }
@@ -1075,6 +1143,7 @@ object BackgroundOperation {
     }
     internal fun litLaunchTest(sid: String, args: List<String>, fromLitOnly: Boolean = false): org.json.JSONObject = runLit(sid,args,null,fromLitOnly)
     private fun runLit(sid: String, args: List<String>, manual: VScreenDisplay?, fromLitOnly: Boolean = false): org.json.JSONObject = synchronized(inspectorUseLock) {
+        fieldTicket.set(null)
         searchTicket = null
         var sent = false
         fun fail(code: String): Nothing = throw ActionError(code, code)

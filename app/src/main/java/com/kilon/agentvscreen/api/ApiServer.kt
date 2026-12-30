@@ -360,7 +360,7 @@ class ApiServer(private val ctx: Context) {
         val raw = if (json?.has("session") == true) json.opt("session") as? String
             else r.headers["x-vscreen-session"] ?: r.q("session")
         return com.kilon.agentvscreen.core.DisplayGuard.sessionValid(
-            if (argv.firstOrNull() == com.kilon.agentvscreen.core.LitSearchPolicy.VERB) "lit-launch-test" else argv.firstOrNull(), raw)
+            if (argv.firstOrNull() in setOf(com.kilon.agentvscreen.core.LitSearchPolicy.VERB, com.kilon.agentvscreen.core.LitSearchQa.VERB)) "lit-launch-test" else argv.firstOrNull(), raw)
     }
     fun sessionOf(r: Req, json: JSONObject? = null): String =
         (json?.optString("session")?.takeIf { it.isNotBlank() } ?: r.headers["x-vscreen-session"] ?: r.q("session"))
@@ -406,6 +406,10 @@ class ApiServer(private val ctx: Context) {
             return com.kilon.agentvscreen.cmd.NodeContent.run(ctx, session, argv)
         if (argv == listOf("capabilities")) return NativeOffloadResult(0,
             JSONObject().put("ok", true).put("data", com.kilon.agentvscreen.cmd.ScopedDump.capabilities()).toString() + "\n")
+        if (argv.firstOrNull() == com.kilon.agentvscreen.core.LitSearchQa.VERB) {
+            val result = BridgeOp.litSearchField(session, argv)
+            return NativeOffloadResult(if (result.optBoolean("ok")) 0 else 1, result.toString())
+        }
         if (argv.firstOrNull() == com.kilon.agentvscreen.core.LitSearchPolicy.VERB) {
             val result = BridgeOp.litSearchClick(session, argv)
             return NativeOffloadResult(if (result.optBoolean("ok")) 0 else 1, result.toString())

@@ -21,7 +21,49 @@ internal class LitSearchWindow(private val service: VScreenAccessibilityService,
         return w
     }
     private fun belongs(n: Node) = n.windowId == windowId && n.packageName?.toString() == pkg
-    fun find(): Node {
+    fun find(): Node = unique(::matches)
+
+    fun field(): Node = unique { it.isEditable || it.className?.toString() == "android.widget.EditText" ||
+        it.actionList.any { a -> a.id == Node.ACTION_SET_TEXT } }
+
+    private data class Identity(val id: String?, val hint: String?, val input: Int)
+    private var identity: Identity? = null
+    fun verifyField(n: Node, marked: Boolean) {
+        window()
+        stage = "FIELD_TYPE"
+        check(n.refresh() && belongs(n) && n.isVisibleToUser && n.isEnabled && n.isEditable && n.isFocused &&
+            !n.isPassword && !n.isMultiLine && n.className?.toString() == "android.widget.EditText" &&
+            n.actionList.any { it.id == Node.ACTION_SET_TEXT })
+        val hint = n.hintText?.toString()
+        val id = n.viewIdResourceName
+        stage = "FIELD_SEMANTICS"
+        val desc = n.contentDescription?.toString()
+        val direct = LitSearchQa.semantic(hint, desc, id?.substringAfterLast('/'), n.inputType)
+        if (!direct) {
+            // Some accessibility providers expose the search placeholder as a sibling.
+            check(n.inputType == 0 || n.inputType and 0x60fff == 1)
+            check(hint.isNullOrBlank() || hint == "搜索")
+            check(desc.isNullOrBlank() || desc == "搜索")
+            check(id.isNullOrEmpty() || id.substringAfterLast('/') in setOf("search", "search_input", "search_src_text", "et_search", "search_edit_text"))
+            val labels = mutableSetOf<String>()
+            unique { node ->
+                if (node.isVisibleToUser) for (text in listOf(node.text,node.contentDescription)) {
+                    val v = text?.toString()
+                    if (v != null && v in setOf("文件","链接","图片","关闭","搜索")) labels.add(v)
+                }
+                node == n
+            }
+            check(labels.containsAll(listOf("文件","链接","图片","关闭")))
+            check(identity != null || "搜索" in labels || hint == "搜索")
+        }
+        val now = Identity(id, hint, n.inputType)
+        check(identity == null || identity == now)
+        identity = now
+        stage = "FIELD_VALUE"
+        check(LitSearchQa.exact(marked, n.isShowingHintText, hint, n.text?.toString().orEmpty()))
+    }
+
+    private fun unique(predicate: (Node) -> Boolean): Node {
         val root = checkNotNull(window().root)
         stage = "TREE"
         check(root.refresh() && belongs(root))
@@ -29,7 +71,7 @@ internal class LitSearchWindow(private val service: VScreenAccessibilityService,
         var budget = 1024
         fun visit(n: Node, depth: Int) {
             check(depth <= 48 && --budget >= 0 && belongs(n))
-            if (matches(n)) hits.record(n)
+            if (predicate(n)) hits.record(n)
             val size = n.childCount
             check(size in 0..budget)
             for (i in 0 until size) visit(checkNotNull(n.getChild(i)), depth + 1)
