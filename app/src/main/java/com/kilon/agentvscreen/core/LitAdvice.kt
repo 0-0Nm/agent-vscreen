@@ -6,6 +6,11 @@ internal object LitAdvice {
     const val guide = "strict 普通操作须独立显示组并通过运行时检查；同组或未知即停，不自动降级。lit 仅双组 0 的 Today 亮屏搜索自测，非通用控制。apps Today 仅按包名标记，勿凭名称选择。获准预检后，同会话 display-diagnostics 看 lit_environment.candidate_reason 和 launch_candidate；无候选即停，不补模板。勿共享应用列表或日志。" + notice
     const val stale = "立即停，不重试、不降级。旧票据与命令勿复用；核对 status / queue status，获准重新预检后同会话 display-diagnostics。"
     const val session = "使用独立命名会话（非 default，1..64 位 A-Z a-z 0-9 _ . : -），全程保持一致。"
+    fun done(hasDisplay: Boolean, owned: Boolean) = when {
+        !hasDisplay -> "本轮已结束，当前无副屏，没有保留页面。"
+        !owned -> "本轮已结束，未更改其他会话的副屏。"
+        else -> "本轮已结束，已让出控制权。页面是否仍保留请查 queue status 和 connection-status。"
+    }
     fun label(compatible: Boolean) = if (compatible) "lit 测试兼容（非授权）" else "其他项（不兼容 lit）"
     fun hint(code: String) = when (code) {
         "CANDIDATE_ONLY" -> "核对包名、屏号和代次；仅限本次 Today 搜索自测，执行时重新检查。"

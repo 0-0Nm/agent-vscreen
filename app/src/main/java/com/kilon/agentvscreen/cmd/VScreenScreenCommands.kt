@@ -365,9 +365,8 @@ internal fun VScreenOffloadHandler.fixOne(sid: String?, code: String, args: Offl
 internal fun VScreenOffloadHandler.apps(args: OffloadArgs): NativeOffloadResult {
     val filter = args.positional.getOrNull(0)?.lowercase()
     val pm = context.packageManager
-    val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
     val arr = JSONArray()
-    pm.queryIntentActivities(intent, 0)
+    com.kilon.agentvscreen.core.LauncherInventory.entries(pm)
         .map { it.loadLabel(pm).toString() to it.activityInfo.packageName }
         .distinctBy { it.second }
         .filter { filter == null || it.first.lowercase().contains(filter) || it.second.lowercase().contains(filter) }

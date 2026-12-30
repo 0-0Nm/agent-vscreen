@@ -252,7 +252,8 @@ internal fun VScreenOffloadHandler.doneCmd(sid: String?): NativeOffloadResult {
     val s = sid ?: throw ActionError("NO_SESSION", "没有会话（请求头 X-VScreen-Session）")
     com.kilon.agentvscreen.api.Turns.doneAfterThis(s)
     BackgroundOperation.setTitle(s, null)
-    return text("这一轮结束了：副屏省电暂停，页面保留 10 分钟（下一条命令自动恢复）；别的会话现在可以接手。")
+    val state = BackgroundOperation.state.value
+    return text(com.kilon.agentvscreen.core.LitAdvice.done(state.displayId != null, state.ownerSessionId == s))
 }
 
 /** 1.1 `title <文字>`: what you are doing, shown on the floating window for the user (cleared when the turn ends). */

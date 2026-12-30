@@ -3,6 +3,16 @@ package com.kilon.agentvscreen.core
 import org.junit.Test
 
 class LitAdviceTest {
+    @Test fun doneReflectsActualState() {
+        check(LitAdvice.done(false,false).contains("无副屏"))
+        check(LitAdvice.done(true,false).contains("其他会话"))
+        check(!LitAdvice.done(true,true).contains("10 分钟"))
+    }
+    @Test fun duplicateLaunchersDoNotMakeASecondPackage() {
+        check(candidate(listOf(pkg,pkg)).reason == "CANDIDATE_ONLY")
+        check(candidate(listOf(pkg,pkg),"TARGET_DISABLED").command == null)
+        check(candidate(listOf(pkg,pkg),"APP_BLOCKED").command == null)
+    }
     private val pkg = "example.fixture"
     private fun candidate(targets: List<String>? = listOf(pkg), issue: String? = null) =
         LitAdvice.propose("CHECK_AT_DISPATCH", true, 7, 28L, { targets }, { issue })

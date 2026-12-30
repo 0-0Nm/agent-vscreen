@@ -1010,22 +1010,19 @@ object BackgroundOperation {
         if (reason != "CHECK_AT_DISPATCH") return LitAdvice.Proposal(reason)
         return try {
             val pm = ctx().packageManager
+            val entries = LauncherInventory.entries(pm).mapNotNull { it.activityInfo }
             val proposal = LitAdvice.propose(reason, DisplayGuard.capable(d), d.displayId, d.generation, {
-                LitAdvice.installedMatches(pm.getInstalledApplications(0).asSequence().map { it.packageName })
+                LitAdvice.installedMatches(entries.asSequence().map { it.packageName }.distinct())
             }) { pkg ->
-                val info = pm.getApplicationInfo(pkg, 0)
-                val intent = android.content.Intent(android.content.Intent.ACTION_MAIN)
-                    .addCategory(android.content.Intent.CATEGORY_LAUNCHER).setPackage(pkg)
+                val matching = entries.filter { it.packageName == pkg }
+                val info = matching.firstOrNull()?.applicationInfo
                 when {
-                    info.packageName != pkg || !LitPolicy.matches(pkg) ||
+                    info == null || info.packageName != pkg || !LitPolicy.matches(pkg) ||
                         (info.flags and android.content.pm.ApplicationInfo.FLAG_INSTALLED) == 0 -> "TARGET_UNKNOWN"
                     !info.enabled || (info.flags and android.content.pm.ApplicationInfo.FLAG_SUSPENDED) != 0 -> "TARGET_DISABLED"
                     pkg == ctx().packageName || VScreenShell.isProtected(pkg) ||
                         VScreenStore.ruleFor(pkg) in setOf(VScreenStore.Rule.BLOCK, VScreenStore.Rule.READONLY) -> "APP_BLOCKED"
-                    pm.queryIntentActivities(intent, 0).none {
-                        val a = it.activityInfo
-                        a != null && a.packageName == pkg && a.enabled && a.exported && a.permission.isNullOrEmpty()
-                    } -> "NO_LAUNCHER"
+                    matching.none { it.enabled && it.exported && it.permission.isNullOrEmpty() } -> "NO_LAUNCHER"
                     else -> litRouteProblem(pin, pkg)
                 }
             }
@@ -2155,4 +2152,9 @@ object BackgroundOperation {
 
     /** Latest preview frame without creating anything (查看状态或小窗不会重建). */
     fun latestFrame(sessionId: String): Bitmap? = previewDisplayFor(sessionId)?.latestFrame()
+}
+
+internal object LauncherInventory {
+    fun entries(pm: android.content.pm.PackageManager) = pm.queryIntentActivities(
+        android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_LAUNCHER), 0)
 }
