@@ -21,6 +21,12 @@ internal class LitControls(private val service: VScreenAccessibilityService, pri
     private var last: Pin? = null
     var attempted = false
         private set
+    @Volatile var stage: String = "IDLE"
+        private set
+    @Volatile var edgeChanged: Boolean? = null
+        private set
+    @Volatile var forwardAfter: Boolean? = null
+        private set
     private var busy = false
 
     private val risk = Regex("支付|付款|付钱|购买|下单|结算|充值|转账|转帐|汇款|提现|红包|打赏|订阅|扣款|收款|交易|退款|确认|确定|同意|允许|授权|登录|登陆|注册|密码|验证码|提交|发送|发出|发布|发表|转发|分享|上传|拨打|呼叫|删除|清空|清除|移除|注销|退出|卸载|安装|重置|格式化|保存|完成|继续|下一步|接受|批准|签署|签约|开通|订购|订票|预订|结账|捐款|汇出|立即购|买入|卖出|兑换|销毁|抹掉|解散|封禁|拉黑|清理|購買|轉帳|轉賬|發送|刪除|確認|授權|pay|donate|trade|sell|purchase|buy|checkout|order|transfer|withdraw|subscribe|submit|send|publish|post|forward|share|upload|call|delete|remove|erase|clear|reset|confirm|approve|accept|allow|authorize|login|signin|password|install|save|continue|proceed|done|next|^ok$")
@@ -106,14 +112,26 @@ internal class LitControls(private val service: VScreenAccessibilityService, pri
             matches(n, "聊天列表")
     }
 
-    private class Hit(val node: Node, val shape: Shape, val rect: Rect, val value: String)
+    private class Hit(val node: Node, val shape: Shape, val rect: Rect, val value: String,
+                      val frame: Rect, val edges: LitNav.Edges?, val isList: Boolean)
+    private fun edges(n: Node) = LitNav.Edges(has(n, Node.ACTION_SCROLL_FORWARD),
+        has(n, Node.ACTION_SCROLL_BACKWARD))
+    private class Redraw(val reason: String) : IllegalStateException()
 
-    /** Complete walk; ambiguity, missing children and stale identities are terminal. */
+    /** Only echo may discard an incomplete tree. Never accept a partial walk. */
     private fun scan(c: Command, id: Int, pin: Pin?, previous: Hit? = null,
                      echoOld: String? = null, beforeRefresh: (() -> Unit)? = null): Hit {
-        val root = checkNotNull(window(id).root)
+        val reading = echoOld != null
+        val scroll = c.action != Node.ACTION_CLICK && c.action != Node.ACTION_SET_TEXT
+        val phase = stage
+        stage = phase + "_ROOT"
+        val root = window(id).root ?: throw Redraw("ROOT_MISSING")
         fun belongs(n: Node) = n.windowId == id && n.packageName?.toString() == pkg
-        check(belongs(root) && root.refresh() && belongs(root))
+        check(belongs(root))
+        val refreshed = root.refresh()
+        check(belongs(root))
+        if (!refreshed) throw Redraw("ROOT_REFRESH")
+        stage = phase + "_TREE"
         val frame = bounds(root)
         check(!frame.isEmpty)
         val candidates = mutableListOf<Node>()
@@ -124,7 +142,17 @@ internal class LitControls(private val service: VScreenAccessibilityService, pri
             check(depth <= 48 && --budget >= 0 && belongs(n))
             if (n.isVisibleToUser) when (c.action) {
                 Node.ACTION_CLICK -> if (matches(n, c.arg)) candidates.add(n)
-                Node.ACTION_SET_TEXT -> if (field(n)) candidates.add(n) else {
+                Node.ACTION_SET_TEXT -> if (field(n)) {
+                    // A later missing child must not hide an already observed conflict.
+                    if (reading) {
+                        check(pin != null && candidates.isEmpty() && n == pin.node && shape(n) == pin.shape)
+                        check(n.isFocused && n.isEnabled && n.isEditable && !n.isPassword &&
+                            !n.isMultiLine && has(n, Node.ACTION_SET_TEXT))
+                        val current = value(n)
+                        check(current == echoOld || current == c.arg)
+                    }
+                    candidates.add(n)
+                } else {
                     for (label in listOf("文件", "链接", "图片", "关闭", "搜索")) {
                         if (matches(n, label)) labels.add(label)
                     }
@@ -134,12 +162,15 @@ internal class LitControls(private val service: VScreenAccessibilityService, pri
             }
             val count = n.childCount
             check(count in 0..budget)
-            for (i in 0 until count) walk(checkNotNull(n.getChild(i)), depth + 1)
+            for (i in 0 until count) {
+                val child = n.getChild(i) ?: throw Redraw("MISSING_CHILD")
+                walk(child, depth + 1)
+            }
             check(n.childCount == count)
         }
         walk(root, 0)
         // Select the container independently of direction. Never switch at a list edge.
-        val scroll = c.action != Node.ACTION_CLICK && c.action != Node.ACTION_SET_TEXT
+        stage = phase + "_TARGET"
         val lists = if (scroll) candidates.filter(::list) else emptyList()
         val n = checkNotNull((if (lists.isEmpty()) candidates else lists).singleOrNull())
         val s = shape(n)
@@ -147,8 +178,12 @@ internal class LitControls(private val service: VScreenAccessibilityService, pri
         check(!rect.isEmpty && Rect.intersects(frame, rect))
         check(previous == null || (n == previous.node && s == previous.shape && rect == previous.rect))
         check(pin == null || (n == pin.node && s == pin.shape))
+        if (scroll && previous != null) check(frame == previous.frame && list(n) == previous.isList)
+        val initial = if (scroll) edges(n) else null
+        // Only a post-scroll observation may lack the requested action at the new edge.
         fun verify(): String {
-            check(belongs(n) && n.isVisibleToUser && n.isEnabled && !n.isPassword && has(n, c.action))
+            check(belongs(n) && n.isVisibleToUser && n.isEnabled && !n.isPassword &&
+                ((reading && scroll) || has(n, c.action)))
             when (c.action) {
                 Node.ACTION_CLICK -> {
                     check(matches(n, c.arg) && n.isClickable && !field(n))
@@ -164,27 +199,69 @@ internal class LitControls(private val service: VScreenAccessibilityService, pri
             return ""
         }
         val before = verify()
+        if (reading && !scroll) check(before == echoOld || before == c.arg)
+        stage = phase + "_REFRESH"
         beforeRefresh?.invoke()
         window(id)
         check(n.refresh() && shape(n) == s && bounds(n) == rect)
         val after = verify()
         // During readback only, a cached old value may advance to the requested value.
         check(after == before || (echoOld != null && before == echoOld && after == c.arg))
-        return Hit(n, s, rect, after)
+        if (scroll) {
+            check(edges(n) == initial)
+            if (!reading && previous != null) check(initial == previous.edges)
+        }
+        return Hit(n, s, rect, after, frame, initial, scroll && list(n))
     }
 
-    private fun echo(c: Command, pin: Pin, old: String, guard: () -> Unit) {
+    // One shared read budget for cached values, redraw gaps and edge settlement.
+    private fun echo(c: Command, hit: Hit, pin: Pin?, guard: () -> Unit) {
         val start = SystemClock.elapsedRealtime()
+        val id = hit.node.windowId
+        val phase = c.result + "_READ"
+        var pending: LitNav.Edges? = null
+        fun checkpoint() {
+            guard()
+            window(id)
+            check(SystemClock.elapsedRealtime() - start in 0L until 1500L)
+        }
+        stage = phase + "_WAIT"
         Thread.sleep(140L)
-        fun elapsed() = SystemClock.elapsedRealtime() - start
         for (i in 0 until 6) {
-            guard()
-            check(elapsed() in 0L until 1500L)
-            val seen = scan(c, pin.node.windowId, pin, echoOld = old).value
-            guard()
-            check(elapsed() in 0L until 1500L)
-            if (seen == c.arg) return
-            check(seen == old && i < 5 && elapsed() < 1420L)
+            checkpoint()
+            stage = phase
+            val seen = try {
+                scan(c, id, pin, previous = if (pin == null) hit else null, echoOld = hit.value)
+            } catch (gap: Redraw) {
+                stage = phase + "_" + gap.reason
+                pending = null
+                edgeChanged = null
+                forwardAfter = null
+                null
+            }
+            checkpoint()
+            if (seen != null && pin != null) {
+                if (seen.value == c.arg) return
+                check(seen.value == hit.value)
+                stage = phase + "_OLD"
+            } else if (seen != null) {
+                val from = checkNotNull(hit.edges)
+                val to = checkNotNull(seen.edges)
+                val step = if (c.action == Node.ACTION_SCROLL_FORWARD) LitNav.Step.DOWN else LitNav.Step.UP
+                val changed = LitNav.edgeChanged(step, from, to)
+                check(changed || from == to)
+                if (pending == to) {
+                    forwardAfter = to.forward
+                    edgeChanged = changed
+                    if (changed) return
+                } else {
+                    forwardAfter = null
+                    edgeChanged = null
+                }
+                pending = to
+                stage = phase + if (changed) "_SETTLE" else "_UNCHANGED"
+            }
+            if (i == 5 || SystemClock.elapsedRealtime() - start >= 1420L) break
             Thread.sleep(80L)
         }
         error("ECHO")
@@ -194,9 +271,13 @@ internal class LitControls(private val service: VScreenAccessibilityService, pri
     fun perform(body: String, guard: () -> Unit): String {
         check(!busy)
         attempted = false
+        edgeChanged = null
+        forwardAfter = null
+        stage = "PARSE"
         busy = true
         try {
             val c = parse(body)
+            stage = c.result + "_PRECHECK"
             val editing = c.action == Node.ACTION_SET_TEXT
             val clearing = editing && c.arg.isEmpty()
             val saved = last
@@ -211,25 +292,30 @@ internal class LitControls(private val service: VScreenAccessibilityService, pri
                 putCharSequence(Node.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, c.arg)
             } else null
             guard()
+            stage = c.result + "_RECHECK"
             val hit = scan(c, id, pin, first, beforeRefresh = guard)
             check(hit.value == old)
             val witness = if (editing) pin ?: Pin(checkNotNull(Node.obtain(hit.node)), hit.shape, c.arg) else null
             window(id)
             try {
                 LitSearchQa.uninterrupted()
+                stage = c.result + "_DISPATCH"
                 attempted = true
                 check(hit.node.performAction(c.action, args))
+                stage = c.result + "_POSTCHECK"
             } finally {
                 guard()
             }
             window(id)
-            if (witness != null) echo(c, witness, old, guard)
+            if (c.action != Node.ACTION_CLICK) echo(c, hit, witness, guard)
+            stage = c.result + "_FINAL_GUARD"
             guard()
             last = when {
                 editing && !clearing -> witness
                 !editing && c.action != Node.ACTION_CLICK -> saved
                 else -> null
             }
+            stage = c.result + "_DONE"
             return c.result
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()

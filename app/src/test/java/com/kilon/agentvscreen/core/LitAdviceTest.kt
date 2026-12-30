@@ -3,6 +3,13 @@ package com.kilon.agentvscreen.core
 import org.junit.Test
 
 class LitAdviceTest {
+    @Test fun bothDirectionsHaveEvidence() {
+        val end = LitNav.Edges(false,true)
+        val mid = LitNav.Edges(true,true)
+        check(LitNav.edgeChanged(LitNav.Step.UP,end,mid))
+        check(LitNav.edgeChanged(LitNav.Step.DOWN,mid,end))
+        check(!LitNav.edgeChanged(LitNav.Step.UP,mid,mid))
+    }
     @Test fun workCommandIsBound() {
         val a=listOf("act","tap 搜索","--work","41","2","--confirmed")
         check(LitPolicy.workArgs(a,"act"))

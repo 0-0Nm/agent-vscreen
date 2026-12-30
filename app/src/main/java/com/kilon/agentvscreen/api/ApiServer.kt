@@ -398,6 +398,8 @@ class ApiServer(private val ctx: Context) {
         result.put("authorization_notice", LitAdvice.notice).put("grants_authorization", false)
             .put("fallback_allowed", false)
         val hint = when {
+            result.optString("code")=="LOCAL_APP_CONSENT_REQUIRED" -> "先释放自建空屏。用户在 ATVSX 选应用中搜索完整包名并授权亮屏操作，再预检；见 help work。"
+            result.optString("code")=="CLEAR_FIRST" -> "先用同会话 act clear 加原 act_suffix 核对并清空原搜索框。"
             !ok && result.optBoolean("clear_attempted") ->
                 "已尝试清空，未能确认原框为空；画面为空也不算通过。停止，请人工核对，勿重写、重清、关闭或降级。"
             !ok && result.optBoolean("write_attempted") ->
