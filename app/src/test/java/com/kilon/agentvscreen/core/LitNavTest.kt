@@ -13,7 +13,7 @@ class LitNavTest {
                 check(LitNav.parse(bad,42,7L) == null)
             check(LitNav.parse(a,42,8L) == null && LitNav.parse(a,43,7L) == null)
         }
-        for (s in listOf("tap 搜索", "type 关闭", "tap 1 2", "scroll up", "scroll down 2", "tap  关闭"))
+        for (s in listOf("tap 搜索", "type 关闭", "tap 1 2", "scroll up 2", "scroll down 2", "tap  关闭"))
             check(LitNav.parse(args(s),42,7L) == null)
     }
     @Test fun terminalAndFailedSteps() {
@@ -21,6 +21,14 @@ class LitNavTest {
         check(LitNav.next(LitNav.Step.SEARCH, true) == LitNav.Step.CLOSE)
         check(LitNav.next(LitNav.Step.CLOSE, true) == LitNav.Step.DOWN)
         check(LitNav.next(LitNav.Step.DOWN, true) == null)
+    }
+    @Test fun scopedDirection() {
+        check(LitNav.accepts(LitNav.Step.DOWN,LitNav.Step.UP))
+        check(!LitNav.accepts(LitNav.Step.CLOSE,LitNav.Step.UP))
+        check(LitNav.moved(listOf(120,122,119),true))
+        check(!LitNav.moved(listOf(120,122,119),false))
+        check(!LitNav.moved(listOf(0,1,1),true))
+        check(!LitNav.moved(listOf(50,51),true))
     }
     @Test fun pageEvidence() {
         val labels = setOf("图片", "文件", "链接")

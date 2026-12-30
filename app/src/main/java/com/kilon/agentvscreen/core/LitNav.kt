@@ -2,12 +2,12 @@ package com.kilon.agentvscreen.core
 
 internal object LitNav {
     enum class Step(val body: String) {
-        SEARCH("tap 搜索聊天记录"), CLOSE("tap 关闭"), DOWN("scroll down")
+        SEARCH("tap 搜索聊天记录"), CLOSE("tap 关闭"), DOWN("scroll down"), UP("scroll up")
     }
     fun next(step: Step, accepted: Boolean): Step? = if (!accepted) null else when (step) {
         Step.SEARCH -> Step.CLOSE
         Step.CLOSE -> Step.DOWN
-        Step.DOWN -> null
+        Step.DOWN, Step.UP -> null
     }
     fun explicit(a: List<String>) = a.firstOrNull() == "act" && a.any { it.contains("--lit") }
     fun parse(a: List<String>, id: Int, gen: Long): Step? {
@@ -15,6 +15,11 @@ internal object LitNav {
         return Step.values().singleOrNull {
             a == listOf("act", it.body, "--lit-only", id.toString(), gen.toString(), "--confirmed")
         }
+    }
+    fun accepts(expected: Step, actual: Step) = expected == actual || (expected == Step.DOWN && actual == Step.UP)
+    fun moved(delta: List<Int>, up: Boolean): Boolean {
+        val signed = delta.map { if (up) it.toLong() else -it.toLong() }
+        return signed.none { it < -8 } && signed.any { a -> a >= 24 && signed.count { kotlin.math.abs(it-a) <= 5 } >= 3 }
     }
     fun tabs(labels: Set<String>) = labels.containsAll(listOf("文件", "图片", "链接"))
     fun chat(label: String?, scrollable: Boolean, forward: Boolean, searchVisible: Boolean,

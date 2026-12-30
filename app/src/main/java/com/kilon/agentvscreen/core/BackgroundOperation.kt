@@ -1114,7 +1114,7 @@ object BackgroundOperation {
                 litSearchClick(sid, listOf(LitSearchPolicy.VERB, args[3], args[4], args[5]), nav = true)
             }
         }
-        if (grant == null || step != grant.next) return result(false, "WRONG_NAV_STEP")
+        if (grant == null || !LitNav.accepts(grant.next,step)) return result(false, "WRONG_NAV_STEP")
         return synchronized(inspectorUseLock) {
             if (navGrant !== grant) return@synchronized result(false, "GRANT_CHANGED")
             navGrant = null // burn before checks, including failed or uncertain dispatch
@@ -1146,8 +1146,13 @@ object BackgroundOperation {
                 searchLights(d)
                 fresh(t.task)
                 val action = if (closing) android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK
+                    else if (step == LitNav.Step.UP) android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
                     else android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
-                if (!closing && last.first.actionList.none { it.id == action }) return@synchronized result(false,"AT_FORWARD_LIMIT")
+                if (!closing && last.first.actionList.none { it.id == action }) return@synchronized result(false,if(step == LitNav.Step.UP) "AT_BACKWARD_LIMIT" else "AT_FORWARD_LIMIT")
+                val beforeScroll = if (closing) null else scope.anchors(last.first)
+                sample()
+                searchLights(d)
+                fresh(t.task)
                 val actual = action
                 attempted = true
                 val accepted = last.first.performAction(actual)
@@ -1159,6 +1164,22 @@ object BackgroundOperation {
                     scope.validate(scope.find())
                 }
                 val reply = result(true, if (closing) "CLOSE_VERIFIED" else "SCROLL_ACCEPTED").put("action",actual)
+                if (beforeScroll != null) {
+                    Thread.sleep(650)
+                    sample()
+                    val afterList = locate().first
+                    check(afterList == last.first)
+                    val after = scope.anchors(afterList)
+                    check(beforeScroll.first == after.first)
+                    val deltas = beforeScroll.second.mapNotNull { (node,rect) ->
+                        val b = after.second[node] ?: return@mapNotNull null
+                        if (rect.left == b.left && rect.width()==b.width() && rect.height()==b.height()) b.top - rect.top else null
+                    }
+                    sample()
+                    reply.put("position_verified",LitNav.moved(deltas,step == LitNav.Step.UP))
+                        .put("shared_anchors",deltas.size)
+                        .put("forward_available_after",afterList.actionList.any { it.id == android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD })
+                }
                 LitNav.next(step, accepted)?.let { next ->
                     navGrant = NavGrant(FieldTicket(t, android.os.SystemClock.elapsedRealtime(), service), next)
                 }

@@ -113,6 +113,21 @@ internal class LitSearchWindow(private val service: VScreenAccessibilityService,
         return button to input
     }
 
+    // Ephemeral leaf geometry only. No text, screen capture or persisted node IDs.
+    fun anchors(list: Node): Pair<android.graphics.Rect,Map<Node,android.graphics.Rect>> {
+        val viewport = android.graphics.Rect().also { list.getBoundsInScreen(it) }
+        val rows = mutableMapOf<Node,android.graphics.Rect>()
+        var remaining = 512
+        fun visit(n: Node, depth: Int) {
+            check(belongs(n) && depth <= 40 && --remaining >= 0)
+            if (n.childCount == 0 && n.isVisibleToUser && !n.isEditable && !n.isPassword) {
+                val r = android.graphics.Rect().also { n.getBoundsInScreen(it) }
+                if (!r.isEmpty && viewport.contains(r)) rows[n] = r
+            } else for (i in 0 until n.childCount) visit(checkNotNull(n.getChild(i)),depth+1)
+        }
+        visit(list,0)
+        return viewport to rows
+    }
     fun chatTarget(): Pair<Node, Node> {
         val search = find()
         validate(search)
