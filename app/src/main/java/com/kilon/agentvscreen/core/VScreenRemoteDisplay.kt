@@ -163,14 +163,16 @@ internal object VScreenRemoteDisplay {
         if (id <= 0 || liveBinder() !== b) return null
         val data = Parcel.obtain(); val reply = Parcel.obtain()
         return try {
-            data.writeInterfaceToken(VScreenDisplayService.DESCRIPTOR)
-            data.writeInt(id)
-            if (!b.transact(VScreenDisplayService.ROUTE_SNAPSHOT, data, reply, 0)) throw RouteUnsupported()
-            require(reply.dataAvail() >= 4 && reply.readInt() == 0)
-            val bytes = reply.dataAvail()
-            require(bytes % 4 == 0)
-            RouteWire.read(id, bytes / 4, reply::readInt).also {
-                check(reply.dataAvail() == 0 && liveBinder() === b)
+            DisplayCallMetrics.route.measure {
+                data.writeInterfaceToken(VScreenDisplayService.DESCRIPTOR)
+                data.writeInt(id)
+                if (!b.transact(VScreenDisplayService.ROUTE_SNAPSHOT, data, reply, 0)) throw RouteUnsupported()
+                require(reply.dataAvail() >= 4 && reply.readInt() == 0)
+                val bytes = reply.dataAvail()
+                require(bytes % 4 == 0)
+                RouteWire.read(id, bytes / 4, reply::readInt).also {
+                    check(reply.dataAvail() == 0 && liveBinder() === b)
+                }
             }
         } catch (e: RouteUnsupported) {
             throw e
@@ -183,10 +185,12 @@ internal object VScreenRemoteDisplay {
         val b = liveBinder() ?: return GroupEvidence()
         if (id <= 0) return GroupEvidence()
         return runCatching {
-            transact(b, VScreenDisplayService.GROUP_INFO, { it.writeInt(id) }) { p ->
-                check(p.dataAvail() >= 16 && p.readInt() == id)
-                GroupEvidence(p.readInt(), p.readInt(), p.readInt())
-            }.also { check(liveBinder() === b) }
+            DisplayCallMetrics.group.measure {
+                transact(b, VScreenDisplayService.GROUP_INFO, { it.writeInt(id) }) { p ->
+                    check(p.dataAvail() >= 16 && p.readInt() == id)
+                    GroupEvidence(p.readInt(), p.readInt(), p.readInt())
+                }.also { check(liveBinder() === b) }
+            }
         }.getOrElse { GroupEvidence() }
     }
     fun liveBinder(): IBinder? = binder?.takeIf { it.isBinderAlive }

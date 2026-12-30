@@ -4,6 +4,8 @@ import android.content.Context
 import com.kilon.agentvscreen.cmd.ExportBridge
 import com.kilon.agentvscreen.cmd.NodeContent
 import com.kilon.agentvscreen.core.BackgroundOperation as BridgeOp
+import com.kilon.agentvscreen.core.DisplayCallMetrics
+import com.kilon.agentvscreen.core.DisplayCallStats
 import com.kilon.agentvscreen.BuildConfig
 import com.kilon.agentvscreen.cmd.NativeOffloadRequest
 import com.kilon.agentvscreen.cmd.NativeOffloadResult
@@ -413,7 +415,16 @@ class ApiServer(private val ctx: Context) {
                 return try {
                     val info = when (argv.first()) {
                         "connection-status" -> BridgeOp.connectionInfo(session)
-                        "display-diagnostics" -> BridgeOp.checkOnly(session)
+                        "display-diagnostics" -> BridgeOp.checkOnly(session).also { report ->
+                            fun totals(stats: DisplayCallStats): JSONObject {
+                                val t = stats.snapshot()
+                                return JSONObject().put("count", t.count).put("failures", t.failures)
+                                    .put("total_ns", t.totalNs)
+                            }
+                            report.put("process_calls", JSONObject()
+                                .put("GROUP_INFO", totals(DisplayCallMetrics.group))
+                                .put("ROUTE_SNAPSHOT", totals(DisplayCallMetrics.route)))
+                        }
                         else -> BridgeOp.connectOnly(session)
                     }
                     NativeOffloadResult(0, JSONObject().put("ok",true).put("data",info).toString())
