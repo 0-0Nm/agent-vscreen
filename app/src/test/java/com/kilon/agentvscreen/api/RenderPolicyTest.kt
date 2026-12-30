@@ -2,6 +2,11 @@ package com.kilon.agentvscreen.api
 import org.junit.Assert.*
 import org.junit.Test
 class RenderPolicyTest {
+    @Test fun discoveryIsNotAScreenTurn() {
+        for (v in listOf("apps","help")) assertTrue(TaskGuide.outsideTurn(listOf(v,"Today")))
+        assertNotNull(TaskGuide.lookup(listOf("help","lit")))
+        assertFalse(TaskGuide.outsideTurn(listOf("launch","apps")))
+    }
     @Test fun logReadsNeverStartTurns() {
         for (a in listOf(listOf("status"),listOf("devil-log"), listOf("devil-log","--lines","2"),listOf("devil-log","--lines","101")))
             assertTrue(TaskGuide.outsideTurn(a))

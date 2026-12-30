@@ -219,11 +219,12 @@ class VScreenOffloadHandler(internal val context: Context) : NativeOffloadHandle
         if (sub == "help") return NativeOffloadResult(0, helpFor(argv.getOrNull(1)) + "\n")
         if (argv.drop(1).contains("--help")) return NativeOffloadResult(0, helpFor(sub) + "\n")
         val sid = request.sessionId?.takeIf { it.isNotBlank() } ?: DEFAULT_SESSION
-        if (sub !in setOf("devil-log", "layout-propose", "layout-review", "layout-withdraw", "layout-wait")) takeAdjusted()
+        if (sub !in setOf("apps", "devil-log", "layout-propose", "layout-review", "layout-withdraw", "layout-wait")) takeAdjusted()
         return try {
             val rest = VScreenOptions.normalize(sub, argv.drop(1))
             checkOptions(sub, rest)
             val args = VScreenOptions.args(sub, rest)
+            if (sub == "apps") return apps(args)
             if (sub == "devil-log") {
                 if (args.positional.isNotEmpty()) throw ActionError("INVALID_ARGS", "只接受 --lines 1..100")
                 val lines = args.getInt("lines")

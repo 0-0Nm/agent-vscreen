@@ -948,6 +948,15 @@ object BackgroundOperation {
     }
 
     private data class Checked(val sid: String, val screen: VScreenDisplay, val rotation: Int, val remote: android.os.IBinder)
+    internal fun litEnvironment() = org.json.JSONObject().apply {
+        val unlocked = runCatching { ctx().getSystemService(android.app.KeyguardManager::class.java)?.let { !it.isDeviceLocked && !it.isKeyguardLocked } }.getOrNull()
+        val primaryOn = runCatching { ctx().getSystemService(android.hardware.display.DisplayManager::class.java)?.getDisplay(0)?.let { it.state == android.view.Display.STATE_ON } }.getOrNull()
+        put("device_unlocked", unlocked ?: org.json.JSONObject.NULL)
+        put("primary_on", primaryOn ?: org.json.JSONObject.NULL)
+        put("developer_log_enabled", com.kilon.agentvscreen.host.DevilLog.isEnabled())
+        put("help", "help lit")
+        put("observation_only",true)
+    }
     internal fun connectionInfo(sid: String): org.json.JSONObject {
         val s = _state.value
         val privileged = ShizukuManager.isReady()
@@ -956,7 +965,7 @@ object BackgroundOperation {
             .put("needs_explicit_reconnect",s.needsExplicitReconnect).put("has_display",s.displayId != null)
             .put("owned_by_this_session",s.displayId != null && s.ownerSessionId == sid)
             .put("accessibility_connected",VScreenAccessibilityService.getInstance()!=null)
-            .put("runtime_verified",false).put("snapshot_only",true)
+            .put("runtime_verified",false).put("snapshot_only",true).put("lit_environment",litEnvironment())
             .put("user_stopped",s.userStopped).put("user_takeover",s.takeoverSessionId != null)
             .put("connection_error_present",s.connectionError != null)
             .put("last_remote_error_stage",DisplayGuard.errorStage(VScreenDisplay.lastRemoteError))
@@ -1003,7 +1012,17 @@ object BackgroundOperation {
         val empty = VScreenRemoteDisplay.listTasksIfConnected(d.displayId)?.isEmpty()
             ?: throw ActionError("TASKS_UNAVAILABLE", "无法核对任务")
         if (checkedScreen(sid, diagnostic = true) !== d) throw ActionError("STALE_SCREEN", "预检实例变化")
-        return DisplayGuard.report(d).put("check_only",true).put("created",false).put("empty",empty)
+        val report = DisplayGuard.report(d)
+        val env = litEnvironment()
+        val sideOn = VScreenAwake.stateOf(d)?.let { it == android.view.Display.STATE_ON }
+        env.put("side_on", sideOn ?: org.json.JSONObject.NULL)
+        val reason = LitPolicy.reason(empty, litAttempt == d.generation, report.optInt("actual_display_group",-1),
+            report.optInt("main_display_group",-1), env.optBoolean("primary_on"),sideOn==true,
+            env.optBoolean("device_unlocked"),env.optBoolean("developer_log_enabled"),VScreenAccessibilityService.getInstance()!=null)
+        env.put("reason",reason).put("scope","Today search QA only").put("fallback_allowed",false)
+        if (reason == "CHECK_AT_DISPATCH") env.put("launch_template","launch <package> --lit-only ${d.displayId} ${d.generation} --confirmed")
+        if (checkedScreen(sid, diagnostic = true) !== d) throw ActionError("STALE_SCREEN", "实例变化")
+        return report.put("lit_environment",env).put("check_only",true).put("created",false).put("empty",empty)
             .put("instance_match",true).put("service_connected",true).put("service_tasks_api",true)
     }
     @Volatile private var checked: Checked? = null

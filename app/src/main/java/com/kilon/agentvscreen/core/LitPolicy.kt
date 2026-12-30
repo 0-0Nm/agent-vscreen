@@ -14,6 +14,16 @@ internal object LitPolicy {
     fun valid(a: List<String>) = a.size == 5 && a[0] == "lit-launch-test" && a[4] == "--confirmed" &&
         a[1].matches(Regex("[A-Za-z][A-Za-z0-9_]*(?:[.][A-Za-z0-9_]+)+")) &&
         (a[2].toIntOrNull() ?: 0) > 0 && (a[3].toLongOrNull() ?: 0L) > 0
+    fun reason(empty: Boolean, used: Boolean, group: Int, main: Int, primaryOn: Boolean, sideOn: Boolean, unlocked: Boolean, log: Boolean, accessibility: Boolean) = when {
+        !empty -> "DISPLAY_NOT_EMPTY"
+        used -> "ALREADY_ATTEMPTED"
+        group < 0 || main < 0 -> "GROUP_UNKNOWN"
+        group != 0 || main != 0 -> "NOT_LIT_PROFILE"
+        !primaryOn || !sideOn || !unlocked -> "LIGHT_OR_UNLOCK_UNCONFIRMED"
+        !log -> "LOCAL_LOG_REQUIRED"
+        !accessibility -> "ACCESSIBILITY_REQUIRED"
+        else -> "CHECK_AT_DISPATCH"
+    }
     fun allowed(group: Int, main: Int, primaryOn: Boolean, sideOn: Boolean, unlocked: Boolean) =
         group == 0 && main == 0 && primaryOn && sideOn && unlocked
 }

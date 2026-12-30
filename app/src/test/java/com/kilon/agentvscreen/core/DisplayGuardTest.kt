@@ -2,6 +2,14 @@ package com.kilon.agentvscreen.core
 import org.junit.Assert.*
 import org.junit.Test
 class DisplayGuardTest {
+    @org.junit.Test fun litGuidanceNeverOverridesGuards() {
+        for (mask in 0..127) {
+            fun bit(i:Int) = mask and (1 shl i) != 0
+            val r = LitPolicy.reason(bit(0),!bit(1),0,0,bit(2),bit(3),bit(4),bit(5),bit(6))
+            check((r == "CHECK_AT_DISPATCH") == (mask == 127))
+        }
+        check(LitPolicy.reason(true,false,-1,0,true,true,true,true,true)=="GROUP_UNKNOWN")
+    }
     @org.junit.Test fun litLaunchSyntax() {
         val a = listOf("launch","example.app","--lit-only","401","1","--confirmed")
         check(LitPolicy.valid(LitPolicy.normalize(a)))
