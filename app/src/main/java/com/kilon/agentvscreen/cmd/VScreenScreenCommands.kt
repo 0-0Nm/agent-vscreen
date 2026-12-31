@@ -145,8 +145,8 @@ internal fun VScreenOffloadHandler.status(sid: String?, args: OffloadArgs): Nati
             .put("keeps_main_focus", VScreenDisplayService.keepsMainFocus(d.flags))
             .put("focus_restored", BackgroundOperation.focusRestores)
             .put("restore_failed", BackgroundOperation.focusRestoreFailures)
-            .put("note", if (VScreenDisplayService.keepsMainFocus(d.flags)) "已请求禁止抢焦点，实际路由需逐步检查"
-                else "未确认禁止抢焦点，不会拉回过期任务"))
+            .put("note", if (VScreenDisplayService.keepsMainFocus(d.flags)) "副屏不抢主屏焦点（STEAL_TOP_FOCUS_DISABLED），键盘只跟着用户的主屏"
+                else "本机没接受“不抢焦点”标志：每个副屏动作后若焦点被抢走，会立刻还给主屏（focus_restored 计数）"))
             .put("display_has_own_focus", d.ownFocus)
             .put("shell_owned", d.shellOwned).put("trusted", d.trusted)
         val act = VScreenShell.topActivity(d.displayId)
@@ -157,7 +157,6 @@ internal fun VScreenOffloadHandler.status(sid: String?, args: OffloadArgs): Nati
                 "副屏仍保留着 ${act.substringBefore('/')} 的页面：act 看一眼就能接着做，不必重新 launch"
             else "没有识别到前台应用；先 screen-preflight --check-only，不能据此认定为空屏")
     } else if (s.displayId == null) {
-        data.put("lit_environment", BackgroundOperation.litEnvironment())
         data.put("resume_hint", if (s.connection.name != "READY") "先查 connection-status；获准后使用 connect 检查特权通道，不建屏。" else "没有副屏；获准后由原命名会话 screen-preflight。READY 不是预检通过。")
     } else if (s.ownerSessionId != sid) {
         data.put("resume_hint", when (data.optString("handover_state")) {
@@ -365,21 +364,16 @@ internal fun VScreenOffloadHandler.fixOne(sid: String?, code: String, args: Offl
 internal fun VScreenOffloadHandler.apps(args: OffloadArgs): NativeOffloadResult {
     val filter = args.positional.getOrNull(0)?.lowercase()
     val pm = context.packageManager
+    val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
     val arr = JSONArray()
-    com.kilon.agentvscreen.core.LauncherInventory.entries(pm)
+    pm.queryIntentActivities(intent, 0)
         .map { it.loadLabel(pm).toString() to it.activityInfo.packageName }
         .distinctBy { it.second }
         .filter { filter == null || it.first.lowercase().contains(filter) || it.second.lowercase().contains(filter) }
         .sortedBy { it.first }
         .take(200)
-        .forEach { (label, pkg) ->
-            val compatible = com.kilon.agentvscreen.core.LitPolicy.matches(pkg)
-            arr.put(JSONObject().put("name", label).put("package", pkg)
-                .put("lit_compatible", compatible).put("lit_label", com.kilon.agentvscreen.core.LitAdvice.label(compatible)))
-        }
-    return ok(args, JSONObject().put("apps", arr)
-        .put("authorization_notice", com.kilon.agentvscreen.core.LitAdvice.notice)
-        .put("next_hint", "同名勿自动选择；核对准确包名。lit 见 help lit；勿共享应用列表或日志。"))
+        .forEach { (label, pkg) -> arr.put(JSONObject().put("name", label).put("package", pkg)) }
+    return ok(args, JSONObject().put("apps", arr))
 }
 
 /** Which mechanism each capability is using right now, for `status`. */

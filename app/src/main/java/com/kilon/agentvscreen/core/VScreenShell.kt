@@ -35,7 +35,6 @@ internal object VScreenShell {
     enum class LaunchMode { ROOT, KEEP, RESTART }
 
     fun launch(displayId: Int, pkg: String, activity: String?, mode0: LaunchMode = LaunchMode.ROOT, intent: List<String>? = null, guard: () -> Unit = {}): Outcome {
-        GroupEvidence.requireId(displayId)
         guard()
         val clean = pkg.trim()
         if (clean.isEmpty()) return fail("INVALID_ARGS", "缺少包名")
@@ -57,7 +56,6 @@ internal object VScreenShell {
             val taskId = taskIdOn(displayId, targetPkg)
             if (taskId != null) {
                 if (mode == LaunchMode.KEEP) {
-                    GroupEvidence.requireId(displayId)
                     run(arrayOf("am", "start", "--display", displayId.toString(), "-n", component), 15_000L)
                     return ok("$targetPkg 已在副屏 $displayId 上（保持当前页面）")
                 }
@@ -80,11 +78,9 @@ internal object VScreenShell {
             "--windowingMode", "1", "-f", "0x18000000",
         ) + target.toTypedArray()
         guard()
-        GroupEvidence.requireId(displayId)
         var r = run(argv, 15_000L)
         if (r.combined.contains("Unknown option") || r.combined.contains("windowingMode")) {
             guard()
-            GroupEvidence.requireId(displayId)
             r = run(arrayOf("am", "start", "-W", "--display", displayId.toString(), "-f", "0x18000000") + target.toTypedArray(), 15_000L)
         }
         val out = r.combined.trim()
@@ -488,7 +484,6 @@ internal object VScreenShell {
      * Needs the Shizuku display service (protocol 4); there is no `input` fallback for held fingers.
      */
     fun finger(displayId: Int, op: String, pointerId: Int, x: Int, y: Int): Pair<Outcome, Int> {
-        if (op != "cancel") GroupEvidence.requireId(displayId)
         val code = when (op) { "down" -> 0; "move" -> 1; "up" -> 2; else -> 3 }
         val (ix, iy) = if (x < 0 || y < 0) (-1 to -1) else mx(displayId, x, y)
         val r = VScreenRemoteDisplay.pointer(displayId, code, pointerId, ix.toFloat(), iy.toFloat())
@@ -503,7 +498,6 @@ internal object VScreenShell {
      */
     fun drag(displayId: Int, x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int, holdMs: Int): Outcome {
         val (a, b) = mx(displayId, x1, y1); val (c, e) = mx(displayId, x2, y2)
-        GroupEvidence.requireId(displayId)
         val r = VScreenRemoteDisplay.injectDrag(displayId, a, b, c, e, durationMs.coerceIn(50, 5000), holdMs.coerceIn(0, 3000))
         if (r.getOrNull() == true) return ok("副屏 $displayId：拖动完成（注入）")
         AppLogger.warning(TAG, "injectDrag unavailable (${r.exceptionOrNull()?.message}), using input swipe")
@@ -516,7 +510,6 @@ internal object VScreenShell {
     fun keyWithMethod(displayId: Int, key: String): KeyResult {
         val code = KEYS[key.trim().lowercase()] ?: key.trim().toIntOrNull()
             ?: return KeyResult(fail("INVALID_ARGS", "未知按键 $key（可用：${KEYS.keys.joinToString()} 或数字 keycode）"), "none")
-        GroupEvidence.requireId(displayId)
         val r = VScreenRemoteDisplay.injectKey(displayId, code)
         if (r.getOrNull() == true) return KeyResult(ok("副屏 $displayId：按键 $key 已注入"), "inject(displayId=$displayId)")
         AppLogger.warning(TAG, "injectKey unavailable (${r.exceptionOrNull()?.message}), using input")
@@ -537,7 +530,6 @@ internal object VScreenShell {
     }
 
     private fun input(displayId: Int, sub: List<String>): Outcome {
-        GroupEvidence.requireId(displayId)
         val form = resolveInputForm(displayId)
         val argv = when (form) {
             InputForm.DASH_D -> arrayOf("input", "-d", "$displayId") + sub

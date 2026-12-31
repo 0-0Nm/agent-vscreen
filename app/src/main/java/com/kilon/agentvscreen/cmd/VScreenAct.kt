@@ -219,12 +219,10 @@ internal fun VScreenOffloadHandler.runSegment(sid: String, d: VScreenDisplay, st
     val t0 = SystemClock.elapsedRealtime()
     val done = ArrayList<String>()
     val attention = ArrayList<String>()
+    val main0 = mainTop(); val tasks0 = mainTaskIds()
     VScreenAwake.ensure(d)?.let { attention += it }
     VScreenAwake.kick("act")
     VScreenPerception.ensure(d)
-    val boundary = com.kilon.agentvscreen.core.ScreenBoundary(d, sid)
-    var issued = false
-    var aborted = false
     val app = workApp(sid, d)
     val prof = app?.let { VScreenMap.profile(it) }.orEmpty()
     val pauseParsed = prof["pause"]?.let { runCatching { Steps.parseAll(it) } }
@@ -347,10 +345,7 @@ internal fun VScreenOffloadHandler.runSegment(sid: String, d: VScreenDisplay, st
         val conds = step.until ?: if (quick || direct) null else listOf(Cond("stable", "still"))
         val probe = conds?.let { Probe(this, d, it) }
         try {
-            boundary.check()
-            issued = true
-            val done1 = doAction(sid, d, step, o.confirmed, boundary, lastTap)
-            boundary.check()
+            val done1 = doAction(sid, d, step, o.confirmed, lastTap)
             val fact = done1.text
             lastTap = if (step.kind == "tap" || step.kind == "press") lastPoint(sid) else if (step.kind == "type") lastTap else null
             val maxMs = step.untilMs ?: if (step.until != null) Steps.UNTIL_DEFAULT_MS else 3_000L
@@ -412,11 +407,9 @@ internal fun VScreenOffloadHandler.runSegment(sid: String, d: VScreenDisplay, st
             line(if (w.stopped != null) { stoppedBy = w.stopped; "观察 ${s1(watch)}：${s1(w.ms)} 时停止条件 ${w.stopped}" } else "观察了 ${s1(w.ms)}")
         }
     } catch (e: StepRefused) {
-        aborted = true
         attention += "${e.code}：${e.message}"
         line("（从这里起没做：${e.code}：${e.message?.take(60)}）")
     } catch (e: ActionError) {
-        aborted = true
         when (e.code) {
             "REREAD_REQUIRED", "HOST_RESTARTED" -> { BackgroundOperation.acknowledgeReread(sid); attention += "${e.code}：${e.message}" }
             else -> attention += "${e.code}：${e.message}"
@@ -425,7 +418,7 @@ internal fun VScreenOffloadHandler.runSegment(sid: String, d: VScreenDisplay, st
         line("（停在这里：${e.code}）")
     } finally {
         stop?.close()
-        if (resumed && !aborted && connectionLost(d) == null) {
+        if (resumed && connectionLost(d) == null) {
             // The pause runs even when the segment stopped early (a game must not keep running while the caller thinks).
             val m = missed; missed = null
             runCatching { runList(pauseSteps!!, "暂停 ", quickAll = true, lastWaits = false) }
@@ -449,8 +442,8 @@ internal fun VScreenOffloadHandler.runSegment(sid: String, d: VScreenDisplay, st
     }
     if (o.stop.isNotEmpty()) line(if (stoppedBy != null) "停止条件触发：$stoppedBy" else "停止条件 ${o.stop.joinToString(" or ") { it.raw }}：这段里没出现")
     if (turnBased && !resumed && steps.isEmpty()) line("（这个应用记了暂停/继续步骤；这次没带步骤也没 --watch，所以没有继续，画面停在原状态）")
+    mainCheckLines(main0, tasks0)?.let { attention += it }
     val top = runCatching { VScreenShell.topPackage(d.displayId) }.getOrNull()
-    if (issued && !aborted) try { boundary.check() } catch (e: ActionError) { attention += "${e.code}：${e.message}" }
     if (app != null && top != null && top != app && top != context.packageName) attention += "副屏前台现在是 $top，不是你打开的 $app"
     return SegmentOut(done, attention, SystemClock.elapsedRealtime() - t0, start)
 }
@@ -550,7 +543,7 @@ private fun ensureSegment(sid: String, d: VScreenDisplay) {
     if (code != null) throw ActionError(code, "控制权或副屏状态已改变，停止本段操作")
 }
 
-private fun VScreenOffloadHandler.doAction(sid: String, d: VScreenDisplay, step: Step, confirmed: Boolean, boundary: com.kilon.agentvscreen.core.ScreenBoundary, tappedAt: Pair<Int, Int>? = null): Done {
+private fun VScreenOffloadHandler.doAction(sid: String, d: VScreenDisplay, step: Step, confirmed: Boolean, tappedAt: Pair<Int, Int>? = null): Done {
     appRule(d, step)
     actPoint.set(null)
     var miss: String? = null
@@ -584,7 +577,7 @@ private fun VScreenOffloadHandler.doAction(sid: String, d: VScreenDisplay, step:
             "drag" -> {
                 bounds(dd, step.points)
                 ensureSegment(sid, dd)
-                val how = drag(sid, dd, boundary, step.points, (step.ms ?: 600L).toInt())
+                val how = drag(sid, dd, step.points, (step.ms ?: 600L).toInt())
                 step.points.forEach { pts += intArrayOf(it.first, it.second) }
                 "按住拖过 ${step.points.joinToString(" → ") { "(${it.first},${it.second})" }}，${step.ms}ms（$how）"
             }
@@ -646,39 +639,47 @@ private fun bounds(d: VScreenDisplay, pts: List<Pair<Int, Int>>) {
  * One finger down at the first point, still 150 ms (games pick a piece up only after a hold), glide through the
  * points over [ms], still 120 ms, lift. Without the display service (app-owned screen), two points use a plain drag.
  */
-private fun drag(sid: String, d: VScreenDisplay, boundary: com.kilon.agentvscreen.core.ScreenBoundary, pts: List<Pair<Int, Int>>, ms: Int): String {
+private fun drag(sid: String, d: VScreenDisplay, pts: List<Pair<Int, Int>>, ms: Int): String {
     val lens = pts.zipWithNext { a, b -> hypot((b.first - a.first).toDouble(), (b.second - a.second).toDouble()) }
     val total = lens.sum().coerceAtLeast(1.0)
     d.boost(ms.toLong() + 3_000)
-    boundary.check()
+    val down = VScreenShell.finger(d.displayId, "down", 0, pts[0].first, pts[0].second).first
+    if (!down.ok) {
+        if (pts.size != 2) throw ActionError(down.code, "多点拖动需要副屏服务：${down.message}")
+        ensureSegment(sid, d)
+        val o = VScreenShell.drag(d.displayId, pts[0].first, pts[0].second, pts[1].first, pts[1].second, ms, 120)
+        if (!o.ok) throw ActionError(o.code, o.message)
+        return "整段注入"
+    }
     try {
-        val down = VScreenShell.finger(d.displayId, "down", 0, pts[0].first, pts[0].second).first
-        if (!down.ok) throw ActionError(down.code, down.message)
         Thread.sleep(150)
         val t0 = SystemClock.elapsedRealtime()
         while (true) {
             if (BackgroundOperation.state.value.takeoverSessionId != null) throw ActionError("USER_TAKEOVER", "用户接管了副屏，已抬起手指")
             ensureSegment(sid, d)
-            boundary.check()
             val f = ((SystemClock.elapsedRealtime() - t0).toDouble() / ms).coerceIn(0.0, 1.0)
             var dist = f * total; var i = 0
             while (i < lens.size - 1 && dist > lens[i]) { dist -= lens[i]; i++ }
             val a = pts[i]; val b = pts[i + 1]; val k = if (lens[i] <= 0) 1.0 else (dist / lens[i]).coerceIn(0.0, 1.0)
-            val move = VScreenShell.finger(d.displayId, "move", 0, (a.first + (b.first - a.first) * k).roundToInt(), (a.second + (b.second - a.second) * k).roundToInt())
-            if (!move.first.ok) throw ActionError(move.first.code, move.first.message)
+            VScreenShell.finger(d.displayId, "move", 0, (a.first + (b.first - a.first) * k).roundToInt(), (a.second + (b.second - a.second) * k).roundToInt())
             if (f >= 1.0) break
             Thread.sleep(16)
         }
         Thread.sleep(120)
         ensureSegment(sid, d)
-        boundary.check()
-        val up = VScreenShell.finger(d.displayId, "up", 0, pts.last().first, pts.last().second).first
-        if (!up.ok) throw ActionError(up.code, up.message)
+        VScreenShell.finger(d.displayId, "up", 0, pts.last().first, pts.last().second)
         return "手指注入"
     } finally { runCatching { VScreenShell.finger(d.displayId, "cancel", 0, -1, -1) } }
 }
 
-
+/** Main-screen facts for 【注意】: its top activity or its task list changed during the segment. */
+internal fun VScreenOffloadHandler.mainCheckLines(before: String?, tasksBefore: Set<Int>?): String? {
+    val after = mainTop()
+    val lost = mainTasksLost(tasksBefore)
+    if (before == after && lost.isEmpty()) return null
+    return "主屏在这段前后变了（前台 $before → $after" + (if (lost.isNotEmpty()) "；主屏任务 ${lost.joinToString(",")} 不见了" else "") +
+        "）。可能是用户自己切的，也可能被打扰了：停下，先告诉用户"
+}
 
 // ── the command ──────────────────────────────────────────────────────
 
@@ -753,13 +754,11 @@ private fun VScreenOffloadHandler.startKeep(sid: String, d0: VScreenDisplay, spe
 internal fun VScreenOffloadHandler.launchCmd(sid: String?, args: OffloadArgs): NativeOffloadResult {
     val s = sid ?: throw ActionError("NO_SESSION", "没有会话（请求头 X-VScreen-Session）")
     val q = args.positional.joinToString(" ").trim().ifEmpty { throw ActionError("INVALID_ARGS", "launch <应用名或包名>") }
-    if (q.equals("Today", ignoreCase = true)) throw ActionError("AMBIGUOUS_APP", "请用 apps Today 核对准确包名，勿按名称选择；lit 见 help lit。")
     val pkg = VScreenKnowledge.resolveApp(q) ?: throw ActionError("NO_APP", "没找到“$q”：apps $q 看看已安装的应用和包名")
-    if (q != pkg && com.kilon.agentvscreen.core.LitPolicy.matches(pkg))
-        throw ActionError("AMBIGUOUS_APP", "测试兼容项必须明确指定包名；兼容不是授权。")
     if (VScreenStore.ruleFor(pkg) == VScreenStore.Rule.BLOCK) throw ActionError("APP_BLOCKED", "用户禁止后台操作 $pkg（ATVSX › 应用限制），不要绕过")
     val start = System.currentTimeMillis()
     val t0 = SystemClock.elapsedRealtime()
+    val main0 = mainTop(); val tasks0 = mainTaskIds()
     val orient = when { args.hasFlag("landscape") -> true; args.hasFlag("portrait") -> false; else -> null }
     val facts = doLaunch(s, pkg, orient, args.hasFlag("restart"))
     val d = BackgroundOperation.acquire(s, create = false)
@@ -773,6 +772,7 @@ internal fun VScreenOffloadHandler.launchCmd(sid: String?, args: OffloadArgs): N
     if (p["pause"] != null && p["resume"] != null) done += "回合制：每段 act 先“${p["resume"]}”继续，末尾“${p["pause"]}”暂停"
     else if (p["realtime"] == "true") done += "记为实时应用（不带步骤的 act 看 1 秒）"
     val attention = facts.attention
+    mainCheckLines(main0, tasks0)?.let { attention += it }
     takeAdjusted().forEach { attention += "参数被调整：$it" }
     return fourBlocks(s, d, done, attention, start, SystemClock.elapsedRealtime() - t0, "launch", fullList = true)
 }

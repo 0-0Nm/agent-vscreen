@@ -56,15 +56,14 @@ object VScreenAwake {
         if (appContext != null) return
         val app = ctx.applicationContext
         appContext = app
-        cancelTick(app)
         val pm = app.getSystemService(PowerManager::class.java)
         screenOff = pm?.isInteractive == false
         val rx = object : BroadcastReceiver() {
             override fun onReceive(c: Context, i: Intent) {
                 when (i.action) {
                     Intent.ACTION_SCREEN_OFF -> { screenOff = true; kick("熄屏") }
-                    Intent.ACTION_SCREEN_ON -> { screenOff = false; releaseLock(); cancelTick(app) }
-                    ACTION_TICK -> { tickPending = false; kick("定时") }
+                    Intent.ACTION_SCREEN_ON -> { screenOff = false; releaseLock() }
+                    ACTION_TICK -> kick("定时")
                 }
             }
         }
@@ -75,8 +74,7 @@ object VScreenAwake {
     }
 
     /** Whether the background screen can be woken by itself on this phone (else waking it would wake the main screen). */
-    fun canWakeAlone(d: VScreenDisplay): Boolean = requestedOwnGroup(d) && GroupEvidence.inspect(d).isolated
-    fun requestedOwnGroup(d: VScreenDisplay): Boolean = Build.VERSION.SDK_INT >= 33 && (d.flags and OWN_DISPLAY_GROUP) != 0
+    fun canWakeAlone(d: VScreenDisplay): Boolean = Build.VERSION.SDK_INT >= 33 && (d.flags and OWN_DISPLAY_GROUP) != 0
 
     /** Display.STATE_* of [d] (null: unknown). */
     fun stateOf(d: VScreenDisplay): Int? = runCatching {
@@ -90,7 +88,7 @@ object VScreenAwake {
     fun ensure(d: VScreenDisplay): String? {
         if (d.released || d.parked) return null
         val st = stateOf(d) ?: return null
-        if (!canWakeAlone(d)) return "未能确认独立显示组，未执行电源操作"
+        if (!canWakeAlone(d)) return "副屏处于休眠（状态 ${stateName(st)}），这台手机上它和主屏一起休眠，单独唤醒会点亮主屏，所以没唤醒：画面可能不动"
         val policy = VScreenPowerPolicy.evaluate(
             api = Build.VERSION.SDK_INT,
             displayId = d.displayId,
@@ -137,7 +135,6 @@ object VScreenAwake {
     fun ensureForAction(d: VScreenDisplay): String? {
         if (d.released) throw ActionBlocked("副屏已释放，动作没有执行")
         if (d.parked) throw ActionBlocked("副屏处于省电暂停，动作没有执行：先恢复并重新 read")
-        GroupEvidence.requireIsolated(d)
         val before = stateOf(d) ?: throw ActionBlocked("读不到副屏电源状态，动作没有执行：先 read 确认副屏")
         if (VScreenDisplayHealth.actionMayInject(stateKnown = true, displayOn = before == Display.STATE_ON)) return null
         val note = ensure(d)
@@ -183,25 +180,19 @@ object VScreenAwake {
     /** Start the keeper if work is pending (called on screen off, on the timer, and when a screen / watch starts). */
     fun kick(why: String) {
         val ctx = appContext ?: return
-        if (!needed()) { releaseLock(); cancelTick(ctx); return }
-        // No wake lock or alarm before the worker checks live group membership.
+        if (!needed()) { releaseLock(); return }
+        if (screenOff) { holdLock(ctx); scheduleTick(ctx) }
         synchronized(this) {
             if (keeper?.isAlive == true) return
             keeper = Thread {
                 AppLogger.info(TAG, "keeper start ($why)")
                 try {
                     while (needed()) {
-                        val d = BackgroundOperation.currentDisplay() ?: break
-                        if (!canWakeAlone(d)) break
-                        if (screenOff) {
-                            holdLock(ctx)
-                            if (!tickPending) scheduleTick(ctx)
-                        }
-                        ensure(d)
+                        BackgroundOperation.currentDisplay()?.let { ensure(it) }
                         Thread.sleep(CHECK_MS)
                     }
                 } catch (_: InterruptedException) {
-                } finally { releaseLock(); cancelTick(ctx) }
+                } finally { releaseLock() }
             }.apply { isDaemon = true; name = "vscreen-awake"; start() }
         }
     }
@@ -218,21 +209,11 @@ object VScreenAwake {
     private fun releaseLock() = synchronized(this) { runCatching { if (wakeLock?.isHeld == true) wakeLock?.release() }; wakeLock = null }
 
     /** The timer: an inexact alarm allowed in Doze, re-armed while the screen is off and work is pending. */
-    @Volatile private var tickPending = false
-    private fun cancelTick(ctx: Context) {
-        tickPending = false
-        runCatching {
-            val pi = PendingIntent.getBroadcast(ctx, 7291, Intent(ACTION_TICK).setPackage(ctx.packageName),
-                PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE) ?: return
-            ctx.getSystemService(AlarmManager::class.java)?.cancel(pi)
-        }
-    }
     private fun scheduleTick(ctx: Context) {
         runCatching {
             val am = ctx.getSystemService(AlarmManager::class.java) ?: return
             val pi = PendingIntent.getBroadcast(ctx, 7291, Intent(ACTION_TICK).setPackage(ctx.packageName),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-            tickPending = true
             am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + ALARM_MS, pi)
         }.onFailure { AppLogger.warning(TAG, "alarm: ${it.message}") }
     }
@@ -241,10 +222,10 @@ object VScreenAwake {
     fun json(d: VScreenDisplay?): JSONObject = JSONObject()
         .put("phone_screen_off", screenOff)
         .put("display_state", d?.let { stateOf(it)?.let { s -> stateName(s) } } ?: JSONObject.NULL)
-        .put("requested_own_display_group",d?.let { requestedOwnGroup(it) } ?: JSONObject.NULL)
-        .put("requested_always_unlocked",d?.let { (it.flags and ALWAYS_UNLOCKED) != 0 } ?: JSONObject.NULL)
-        .also { (d?.let { screen -> GroupEvidence.inspect(screen) } ?: GroupEvidence()).appendTo(it) }
+        .put("own_power_group", d?.let { canWakeAlone(it) } ?: JSONObject.NULL)
+        .put("runs_when_locked", d?.let { (it.flags and ALWAYS_UNLOCKED) != 0 } ?: JSONObject.NULL)
         .put("wakes", wakes)
         .put("last_wake", lastWake ?: JSONObject.NULL)
-        .put("note", "显示组来自系统 DisplayInfo，不等于实际电源组或熄屏运行验证；同组或未知禁止电源操作")
+        .put("note", if (d == null) "无本会话可核对的副屏；电源组和锁屏行为未验证" else if (!canWakeAlone(d)) "这台手机上副屏随主屏休眠：熄屏后后台任务会停住，亮屏后继续"
+            else "建屏标志支持独立电源组；锁屏运行及主屏行为仍需真机核对")
 }

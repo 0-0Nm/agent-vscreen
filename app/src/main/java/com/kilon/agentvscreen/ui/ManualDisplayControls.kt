@@ -56,7 +56,6 @@ internal fun ManualDisplayControls(
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var chooserOpen by remember { mutableStateOf(false) }
-    var approveWork by remember { mutableStateOf<LaunchableApp?>(null) }
     var confirmClose by remember { mutableStateOf(false) }
     var apps by remember { mutableStateOf<List<LaunchableApp>>(emptyList()) }
     var loadingApps by remember { mutableStateOf(false) }
@@ -205,22 +204,6 @@ internal fun ManualDisplayControls(
                     } else {
                         LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
                             items(filtered, key = { it.packageName }) { app ->
-                                if (!hasDisplay && search.isNotBlank()) {
-                                    TextButton(onClick = { approveWork = app }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                                        Text("授权亮屏操作 · ${app.label}")
-                                    }
-                                }
-                                if (manualOwn && pickerTarget?.first != null && com.kilon.agentvscreen.core.LitPolicy.matches(app.packageName)) {
-                                    TextButton(onClick = {
-                                        val target = pickerTarget
-                                        val id = target?.first
-                                        if (target != null && id != null) runIo(
-                                            action = { BackgroundOperation.litPicker(app.packageName, id, target.second) },
-                                            success = { msg: String -> chooserOpen = false; Toast.makeText(context, msg, Toast.LENGTH_LONG).show() })
-                                    }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                                        Text("亮屏试开 ${app.label} · 仅空副屏，不唤醒")
-                                    }
-                                }
                                 TextButton(onClick = { launch(app) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                                     Column(Modifier.fillMaxWidth()) {
                                         Text(app.label, maxLines = 1)
@@ -236,15 +219,6 @@ internal fun ManualDisplayControls(
         )
     }
 
-    approveWork?.let { chosen ->
-        AlertDialog(onDismissRequest = { approveWork = null }, title = { Text("允许下一次亮屏操作？") },
-            text = { Text("${chosen.label}\n${chosen.packageName}\n仅在你信任当前 AI 连接时允许。两分钟内首个匹配会话可启动此应用一次，随后两分钟可点击控件、滚动、填写搜索框。搜索可能即时联网。停止可撤销。") },
-            dismissButton = { TextButton(onClick = { approveWork = null }) { Text("取消") } },
-            confirmButton = { TextButton(enabled = !hasDisplay && !state.userStopped, onClick = {
-                runCatching { BackgroundOperation.allowNextWork(chosen.packageName) }.onSuccess { chooserOpen = false; Toast.makeText(context,"已授权下一次亮屏操作",Toast.LENGTH_LONG).show() }.onFailure { showError(it) }
-                approveWork = null
-            }) { Text("仅允许一次") } })
-    }
     if (confirmClose) {
         AlertDialog(
             onDismissRequest = { confirmClose = false },

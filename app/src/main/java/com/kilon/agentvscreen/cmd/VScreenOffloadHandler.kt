@@ -1,7 +1,5 @@
 package com.kilon.agentvscreen.cmd
 
-import com.kilon.agentvscreen.core.LitAdvice
-
 import android.content.Context
 import com.kilon.agentvscreen.host.AppLogger
 import com.kilon.agentvscreen.cmd.NativeOffloadResult
@@ -32,8 +30,7 @@ class VScreenOffloadHandler(internal val context: Context) : NativeOffloadHandle
         internal const val SHOT_DIR = "vscreen"
 
         const val QUICK_HELP = """vscreen — ATVSX：在看不见的副屏里操作应用，不占用户主屏（完整说明：help all；单条：help act）
-  ${LitAdvice.guide}
-  launch 应用名            需同会话获准先 screen-preflight；打开应用，返回四段（做了什么 / 这段时间 / 现在 / 注意）
+  launch 应用名            需同会话先 screen-preflight；打开应用，返回四段（做了什么 / 这段时间 / 现在 / 注意）
   act "步骤; 步骤; …"      做一段操作，返回四段；act 不带步骤 = 看一眼
         步骤：tap 目标 | press 目标 | swipe x1 y1 x2 y2 | drag x1 y1 x2 y2 … | scroll down | type 文字 | key back | wait 条件 | use 段名
         目标：x y | #N（【现在】列表的编号）| 画面上的字；动作后可加 until 条件（text:字 gone:字 change still color:x,y=#RRGGBB app:名）
@@ -68,12 +65,11 @@ class VScreenOffloadHandler(internal val context: Context) : NativeOffloadHandle
 
 命令：
   launch <应用名|包名> [--landscape|--portrait] [--restart]
-        strict 启动前必须获准 screen-preflight 并核对独立显示组；预检不启动应用，先核对同一实例。
+        AI 启动前必须 screen-preflight；预检不启动应用，先核对同一实例。
         打开应用（找不到就 apps 关键词）。副屏方向按应用声明的方向建；被系统缩放会自动处理。
         返回四段；【做了什么】里还会列出你以前给这个应用记的 note、存的段、暂停/继续步骤。
         --restart 冷启动；--landscape / --portrait 指定副屏方向
   act ["步骤; 步骤; …"] [--stop "<条件>"] [--watch 时长] [--paused] [--keep notify|wake] [--for 时长] [--save 名字] [--confirmed]
-        Today 亮屏特例（完整必填参数见 help preflight）：仅获准点击搜索后可另获准选 search-check 固定词核对清空或直接关闭。逐步授权、一步一调，禁止串联、自由输入、发送、唤醒、跨屏和提取。
         做一段操作（最多 40 步，用 ; 或换行分开），返回四段。不带步骤 = 看一眼（等画面稳定，最多 3 秒）。
         步骤：
           tap 目标 | press 目标 [时长，如 1.2s；纯数字是毫秒] | swipe x1 y1 x2 y2 [时长] | drag x1 y1 x2 y2 [x3 y3 …] [时长]
@@ -138,7 +134,7 @@ class VScreenOffloadHandler(internal val context: Context) : NativeOffloadHandle
   status
         后台操作是否可用、副屏、权限、应用限制、正在盯守的条件
   apps [关键词]
-        可见桌面应用和包名。${LitAdvice.guide} 详见 help lit。
+        已安装应用和包名
   spots [x1,y1,x2,y2] [--color #RRGGBB]
         本地按颜色找色块（不调模型），列出中心坐标和标注图
   zoom x1,y1,x2,y2 [--scale 倍数]
@@ -155,8 +151,7 @@ class VScreenOffloadHandler(internal val context: Context) : NativeOffloadHandle
         只需检测连接时优先使用独立 connect，而非 fix auto。
         修复 status 里列出的问题（会改系统设置或在主屏打开设置页：先征得用户同意）
 
-lit 例外：${LitAdvice.stale}
-普通模式用户交还或重启之后：下一次 launch 或 act 返回的【现在】就算重新看过画面，不需要别的命令（没有 resume）。
+用户接管或重启之后：下一次 launch 或 act 返回的【现在】就算重新看过画面，不需要别的命令（没有 resume）。
 用户在悬浮窗上点“停止”时，只有用户能交还；关掉悬浮窗只是释放副屏，之后重新 screen-preflight。
 命令行的完整输出也存在 VSCREEN_SHOT_DIR 下的 last.txt（默认 TMPDIR/vscreen-shots/last.txt），输出太长或重定向出问题时读这个文件。
 
@@ -223,12 +218,11 @@ lit 例外：${LitAdvice.stale}
         if (sub == "help") return NativeOffloadResult(0, helpFor(argv.getOrNull(1)) + "\n")
         if (argv.drop(1).contains("--help")) return NativeOffloadResult(0, helpFor(sub) + "\n")
         val sid = request.sessionId?.takeIf { it.isNotBlank() } ?: DEFAULT_SESSION
-        if (sub !in setOf("apps", "devil-log", "layout-propose", "layout-review", "layout-withdraw", "layout-wait")) takeAdjusted()
+        if (sub !in setOf("devil-log", "layout-propose", "layout-review", "layout-withdraw", "layout-wait")) takeAdjusted()
         return try {
             val rest = VScreenOptions.normalize(sub, argv.drop(1))
             checkOptions(sub, rest)
             val args = VScreenOptions.args(sub, rest)
-            if (sub == "apps") return apps(args)
             if (sub == "devil-log") {
                 if (args.positional.isNotEmpty()) throw ActionError("INVALID_ARGS", "只接受 --lines 1..100")
                 val lines = args.getInt("lines")

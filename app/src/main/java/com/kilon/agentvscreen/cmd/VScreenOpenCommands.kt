@@ -199,20 +199,20 @@ private fun VScreenOffloadHandler.handoffOut(sid: String, pkgArg: String?, msg: 
     }
 }
 
-// Cleanup may close tasks. Only report cross-display movement, not unrelated main changes.
-private fun cleanupSideIds(): Set<Int>? {
-    val d = BackgroundOperation.currentDisplay() ?: return emptySet()
-    if (d.displayId <= 0) return null
-    return VScreenRemoteDisplay.listTasksIfConnected(d.displayId)?.map { it.taskId }?.toSet()
-}
-private fun cleanupNotice(ids: Set<Int>?): String {
-    if (ids != null && ids.isEmpty()) return ""
-    val main = VScreenRemoteDisplay.listTasksIfConnected(0)
-    return when {
-        ids == null || main.isNullOrEmpty() -> "\n【注意】清理后跨屏状态未知，停止并告知用户"
-        main.any { it.taskId in ids } -> "\n【注意】原副屏任务出现在主屏，停止并告知用户"
-        else -> ""
-    }
+// ── main-screen facts ────────────────────────────────────────────────
+
+/** The main screen's resumed activity (to prove a background-screen command left it alone). */
+internal fun VScreenOffloadHandler.mainTop(): String? = runCatching { VScreenShell.topActivity(0) }.getOrNull()
+
+/** Ids of the app tasks on the main screen; null when they cannot be read (never "none"). */
+internal fun VScreenOffloadHandler.mainTaskIds(): Set<Int>? =
+    runCatching { VScreenHandoff.tasksOn(0).map { it.taskId }.toSet() }.getOrNull()?.takeIf { it.isNotEmpty() }
+
+/** Main-screen tasks listed in [before] that are gone now (empty when unknown). */
+internal fun VScreenOffloadHandler.mainTasksLost(before: Set<Int>?): Set<Int> {
+    if (before.isNullOrEmpty()) return emptySet()
+    val now = mainTaskIds() ?: return emptySet()
+    return before - now
 }
 
 // ── stop / release ───────────────────────────────────────────────────
@@ -220,8 +220,8 @@ private fun cleanupNotice(ids: Set<Int>?): String {
 /** `stop [包名] [--force]`: close the app's task on the background screen (--force: kill the app, main screen too). */
 internal fun VScreenOffloadHandler.stopCmd(sid: String?, args: OffloadArgs): NativeOffloadResult {
     val s = sid ?: throw ActionError("NO_SESSION", "没有会话（请求头 X-VScreen-Session）")
-    val sideIds = cleanupSideIds()
     val force = args.hasFlag("force")
+    val main0 = mainTop(); val tasks0 = mainTaskIds()
     val pkgArg = args.positional.getOrNull(0)
     if (pkgArg != null && force && VScreenShell.isProtected(pkgArg)) throw ActionError("PROTECTED_APP", "$pkgArg 是 ATVSX 自己、桌面或系统界面，不能 force-stop")
     val stopped = VScreenKnowledge.journey(s)
@@ -236,15 +236,15 @@ internal fun VScreenOffloadHandler.stopCmd(sid: String?, args: OffloadArgs): Nat
         if (!o.ok) throw ActionError(o.code, o.message)
         o.message + "（force-stop：主屏上的同一个应用也被结束了）"
     }
-    return text(msg + cleanupNotice(sideIds))
+    return text(msg + (mainCheckLines(main0, tasks0)?.let { "\n【注意】$it" } ?: ""))
 }
 
 /** `release`: give the background screen back now (the connection stays; the next launch builds a new one). */
 internal fun VScreenOffloadHandler.releaseCmd(sid: String?): NativeOffloadResult {
     val s = sid ?: throw ActionError("NO_SESSION", "没有会话（请求头 X-VScreen-Session）")
-    val sideIds = cleanupSideIds()
+    val main0 = mainTop(); val tasks0 = mainTaskIds()
     BackgroundOperation.releaseNow(s)
-    return text("副屏已释放（连接保留，再次启动前需重新预检）" + cleanupNotice(sideIds))
+    return text("副屏已释放（连接保留，下次 launch 会新建副屏）" + (mainCheckLines(main0, tasks0)?.let { "\n【注意】$it" } ?: ""))
 }
 
 /** 1.1 `done`: this session's turn ends now (screen idles, page kept, another session may take it over). */
@@ -252,8 +252,7 @@ internal fun VScreenOffloadHandler.doneCmd(sid: String?): NativeOffloadResult {
     val s = sid ?: throw ActionError("NO_SESSION", "没有会话（请求头 X-VScreen-Session）")
     com.kilon.agentvscreen.api.Turns.doneAfterThis(s)
     BackgroundOperation.setTitle(s, null)
-    val state = BackgroundOperation.state.value
-    return text(com.kilon.agentvscreen.core.LitAdvice.done(state.displayId != null, state.ownerSessionId == s))
+    return text("这一轮结束了：副屏省电暂停，页面保留 10 分钟（下一条命令自动恢复）；别的会话现在可以接手。")
 }
 
 /** 1.1 `title <文字>`: what you are doing, shown on the floating window for the user (cleared when the turn ends). */

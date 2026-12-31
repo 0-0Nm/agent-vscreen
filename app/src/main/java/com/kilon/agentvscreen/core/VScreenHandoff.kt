@@ -73,7 +73,6 @@ internal object VScreenHandoff {
 
     /** Move task [taskId] (of [pkg]) to [toDisplay] and check that it is really there. */
     fun move(taskId: Int, pkg: String, toDisplay: Int): Moved {
-        if (toDisplay != 0) GroupEvidence.requireId(toDisplay)
         val notes = ArrayList<String>()
         val r = VScreenShell.run(arrayOf("am", "display", "move-stack", taskId.toString(), toDisplay.toString()), 10_000L)
         val out = r.combined.trim()
